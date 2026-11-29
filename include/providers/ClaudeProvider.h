@@ -6,4 +6,6 @@ class ClaudeProvider : public UsageProvider {
   const char *name() const override { return "Claude"; }
   UsageSnapshot fetch(const ProviderConfig &cfg, bool verifyTls) override;
   static void seedPlanCache(const String &plan);
+  static void clearCooldown();
+  static uint32_t cooldownRemainingMs();
 };

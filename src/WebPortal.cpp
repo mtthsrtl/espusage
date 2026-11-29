@@ -3,6 +3,8 @@
 #include "BuildInfo.h"
 #include "HaSensors.h"
 #include "HaMqtt.h"
+#include "providers/ClaudeProvider.h"
+#include "providers/HttpJson.h"
 #include <WebServer.h>
 #include <Update.h>
 #include <WiFi.h>
@@ -161,13 +163,14 @@ static const char PAGE[] PROGMEM=R"HTML(
 <label for=wifi_pw>WiFi password</label><input id=wifi_pw type=password maxlength=64 autocomplete=new-password>
 <button type=button onclick=saveWifi()>Save WiFi &amp; restart</button> <button class=danger type=button onclick=resetWifi()>Delete WiFi configuration</button><p class=msg id=wifiMsg></p></section>
 <div class=advanced><section><h2>Live usage</h2><p>Current provider values and activity for the last 30 minutes. This view contains no access tokens or account identifiers. When Codex and Claude are both configured, the physical display rotates between them every 5 seconds.</p><div class=grid><div class=usage-card><h3>Cursor</h3><div class=usage-main id=cursorMain>Waiting...</div><div class=mini id=cursorChart></div><div class=usage-detail id=cursorDetail></div></div><div class="usage-card codex"><h3>Codex</h3><div class=usage-main id=codexMain>Waiting...</div><div class=mini id=codexChart></div><div class=usage-detail id=codexDetail></div></div><div class="usage-card codex"><h3>Claude</h3><div class=usage-main id=claudeMain>Waiting...</div><div class=mini id=claudeChart></div><div class=usage-detail id=claudeDetail></div></div></div></section>
-  <form method=post action=/api/config><div class=settings-grid><div><section><h2>Codex</h2><p class=warn>Codex limit usage uses the current Codex account endpoint. The local access token still expires and must be synced again when authentication fails.</p><label><input type=checkbox name=codex_on> Enabled</label><label class=switch><input type=checkbox name=codex_credits_fallback><span>Show credit balance when a limit is exhausted</span></label><p>An exhausted 5-hour or weekly row switches to credits and automatically returns after its limit resets.</p><label>Codex access_token (empty keeps current)</label><input type=password name=codex_tok autocomplete=new-password><p>PowerShell: copy the local Codex access token:</p><pre class=command>(Get-Content "$env:USERPROFILE\.codex\auth.json" -Raw | ConvertFrom-Json).tokens.access_token | Set-Clipboard</pre><label>ChatGPT account_id, optional (empty keeps current)</label><input type=password name=codex_acct autocomplete=off><p>PowerShell: copy the matching account ID:</p><pre class=command>(Get-Content "$env:USERPROFILE\.codex\auth.json" -Raw | ConvertFrom-Json).tokens.account_id | Set-Clipboard</pre><label>Token webhook API key (empty keeps current)</label><input type=password name=token_api_key autocomplete=new-password minlength=12><p>Required by <code>POST /api/tokens</code>. Use at least 12 characters and keep it private.</p><label>Custom limit adapter URL (empty uses Codex app token)</label><input name=codex_url></section>
+  <form method=post action=/api/config><div class=settings-grid><div><section><h2>Codex</h2><p class=warn>Codex limit usage uses the current Codex account endpoint. The local access token still expires and must be synced again when authentication fails.</p><label><input type=checkbox name=codex_on> Enabled</label><label class=switch><input type=checkbox name=codex_credits_fallback><span>Show credit balance when a limit is exhausted</span></label><p>An exhausted 5-hour or weekly row switches to credits and automatically returns after its limit resets.</p><label>Codex access_token (empty keeps current)</label><input type=password name=codex_tok autocomplete=new-password><p>PowerShell: copy the local Codex access token:</p><pre class=command>(Get-Content "$env:USERPROFILE\.codex\auth.json" -Raw | ConvertFrom-Json).tokens.access_token | Set-Clipboard</pre><label>ChatGPT account_id, optional (empty keeps current)</label><input type=password name=codex_acct autocomplete=off><p>PowerShell: copy the matching account ID:</p><pre class=command>(Get-Content "$env:USERPROFILE\.codex\auth.json" -Raw | ConvertFrom-Json).tokens.account_id | Set-Clipboard</pre><label>Token webhook API key (empty keeps current)</label><input type=password name=token_api_key autocomplete=new-password minlength=12><p>Required by <code>POST /api/tokens</code>. One-shot PC sync: <code>powershell -File tools\sync-tokens.ps1</code> (Codex+Cursor+Claude). Diagnose: <code>GET /api/diagnostics</code>.</p><label>Custom limit adapter URL (empty uses Codex app token)</label><input name=codex_url></section>
   <section><h2>Claude</h2><p class=warn>claude.ai browser sessionKey cookies are blocked by Cloudflare outside Chrome/Edge (HTTP 403). Use a Claude Code OAuth access token (<code>sk-ant-oat...</code>) instead.</p><label><input type=checkbox name=claude_on> Enabled</label>
   <p><button class=secondary type=button onclick=claudeGoogleLogin()>Open Claude Code login</button></p>
   <p id=claudeLoginMsg class=msg></p>
   <label>Claude Code OAuth access token (empty keeps current)</label><input type=password name=claude_tok autocomplete=new-password>
   <p>PowerShell helper (refreshes <code>%USERPROFILE%\.claude\.credentials.json</code> and pushes the token):</p>
-  <pre class=command>.\tools\claude-google-login.ps1 -DeviceUrl http://192.168.178.123</pre>
+  <pre class=command>.\tools\sync-tokens.ps1</pre>
+  <p>First-time Claude OAuth only: <code>.\tools\claude-google-login.ps1</code></p>
   <p>If refresh fails: open Claude Code, complete Google login once, then re-run the helper.</p>
   <p>When Codex and Claude are both enabled with credentials, the display panel rotates every 5 seconds.</p></section>
   <section><h2>Cursor personal</h2><p class=warn>Unofficial read-only dashboard API; may change.</p><label><input type=checkbox name=cursor_on> Enabled</label><label>Usage URL</label><input name=cursor_url value="https://cursor.com/api/usage-summary"><label>Cursor access token (empty keeps current)</label><input type=password name=cursor_tok autocomplete=new-password><p>PowerShell (uses Python included on this computer):</p><pre class=command>python -c 'import os,sqlite3; db=os.path.join(os.environ["APPDATA"],r"Cursor\User\globalStorage\state.vscdb"); print(sqlite3.connect(db).execute("SELECT value FROM ItemTable WHERE key=''cursorAuth/accessToken''").fetchone()[0])' | Set-Clipboard</pre><p>Treat copied tokens as account credentials and use them only on a trusted network.</p><button>Save provider settings &amp; restart</button></section>
@@ -399,18 +402,107 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
  server.on("/api/tokens",HTTP_POST,[]{
    if(!authorizeSensitiveApi())return;
    String codexToken=server.arg("codex_token"),accountId=server.arg("codex_account_id"),cursorToken=server.arg("cursor_token");
-   codexToken.trim(); accountId.trim(); cursorToken.trim();
+   String claudeToken=server.arg("claude_token"); if(!claudeToken.length())claudeToken=server.arg("oauth_token");
+   String claudeOrg=server.arg("claude_org"); if(!claudeOrg.length())claudeOrg=server.arg("org_id");
+   codexToken.trim(); accountId.trim(); cursorToken.trim(); claudeToken.trim(); claudeOrg.trim();
    if(codexToken.startsWith("Bearer "))codexToken.remove(0,7);
+   if(claudeToken.startsWith("Bearer "))claudeToken.remove(0,7);
+   if(claudeToken.startsWith("sessionKey="))claudeToken.remove(0,11);
+   int cut=claudeToken.indexOf(';'); if(cut>=0)claudeToken=claudeToken.substring(0,cut); claudeToken.trim();
    bool updateCodex=codexToken.length()>0,updateAccount=accountId.length()>0,updateCursor=cursorToken.length()>0;
-   if(!updateCodex&&!updateAccount&&!updateCursor){server.send(400,"application/json","{\"ok\":false,\"error\":\"no token values supplied\"}");return;}
-   if(codexToken.length()>4096||cursorToken.length()>4096||accountId.length()>256){server.send(413,"application/json","{\"ok\":false,\"error\":\"credential value too long\"}");return;}
-   if(updateCodex)cfg->codex.token=codexToken;
+   bool updateClaude=claudeToken.length()>0,updateClaudeOrg=claudeOrg.length()>0;
+   if(!updateCodex&&!updateAccount&&!updateCursor&&!updateClaude&&!updateClaudeOrg){
+     server.send(400,"application/json","{\"ok\":false,\"error\":\"no token values supplied\"}");return;
+   }
+   if(claudeToken.startsWith("sk-ant-sid")){
+     server.send(400,"application/json","{\"ok\":false,\"error\":\"sessionKey blocked - push sk-ant-oat via sync-tokens.ps1\"}");return;
+   }
+   if(codexToken.length()>4096||cursorToken.length()>4096||claudeToken.length()>3500||accountId.length()>256||claudeOrg.length()>128){
+     server.send(413,"application/json","{\"ok\":false,\"error\":\"credential value too long\"}");return;
+   }
+   if(updateCodex){cfg->codex.token=codexToken;cfg->codex.enabled=true;}
    if(updateAccount)cfg->codex.accountId=accountId;
-   if(updateCursor)cfg->cursor.token=cursorToken;
+   if(updateCursor){cfg->cursor.token=cursorToken;cfg->cursor.enabled=true;}
+   if(updateClaude){cfg->claude.token=claudeToken;cfg->claude.enabled=true;ClaudeProvider::clearCooldown();}
+   if(updateClaudeOrg)cfg->claude.accountId=claudeOrg;
    if(!saveConfig(*cfg)){server.send(500,"application/json","{\"ok\":false,\"error\":\"could not save credentials\"}");return;}
    if(requestUsageRefresh)requestUsageRefresh();
-   JsonDocument d;d["ok"]=true;d["codex_token_updated"]=updateCodex;d["codex_account_updated"]=updateAccount;d["cursor_token_updated"]=updateCursor;d["refresh_queued"]=requestUsageRefresh!=nullptr;
+   JsonDocument d;d["ok"]=true;
+   d["codex_token_updated"]=updateCodex;d["codex_account_updated"]=updateAccount;
+   d["cursor_token_updated"]=updateCursor;d["claude_token_updated"]=updateClaude;d["claude_org_updated"]=updateClaudeOrg;
+   d["refresh_queued"]=requestUsageRefresh!=nullptr;
    String s;serializeJson(d,s);server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",s);
+ });
+ server.on("/api/diagnostics",HTTP_GET,[]{
+   JsonDocument d;
+   d["ok"]=true;
+   d["firmware"]="espusage";
+   d["version"]=BUILD_VERSION;
+   d["uptime_ms"]=millis();
+   d["free_heap"]=ESP.getFreeHeap();
+   d["psram_free"]=ESP.getFreePsram();
+   d["rssi"]=isSetupMode?0:WiFi.RSSI();
+   d["ip"]=isSetupMode?WiFi.softAPIP().toString():WiFi.localIP().toString();
+   d["refresh_minutes"]=cfg?cfg->refreshMinutes:0;
+   d["wifi_connected"]=WiFi.status()==WL_CONNECTED;
+   d["mqtt_enabled"]=cfg&&cfg->mqtt.enabled;
+   d["mqtt_connected"]=haMqttConnected();
+   {
+     esp_reset_reason_t rr=esp_reset_reason();
+     const char *name="unknown";
+     switch(rr){
+       case ESP_RST_POWERON: name="power_on"; break;
+       case ESP_RST_EXT: name="external"; break;
+       case ESP_RST_SW: name="software"; break;
+       case ESP_RST_PANIC: name="panic"; break;
+       case ESP_RST_INT_WDT: name="int_wdt"; break;
+       case ESP_RST_TASK_WDT: name="task_wdt"; break;
+       case ESP_RST_WDT: name="wdt"; break;
+       case ESP_RST_DEEPSLEEP: name="deep_sleep"; break;
+       case ESP_RST_BROWNOUT: name="brownout"; break;
+       default: break;
+     }
+     d["reset_reason"]=name;
+     d["reset_reason_code"]=(int)rr;
+   }
+   auto fillProvider=[&](JsonObject o, const UsageSnapshot &snap, const ProviderConfig *pcfg, bool hasToken){
+     o["ok"]=snap.ok;
+     o["status"]=snap.status;
+     o["plan"]=snap.plan;
+     o["configured"]=pcfg?pcfg->enabled:false;
+     o["token_stored"]=hasToken;
+     o["age_ms"]=snap.receivedAtMs?(millis()-snap.receivedAtMs):0;
+     o["primary_pct"]=snap.primary.usedPercent;
+     o["secondary_pct"]=snap.secondary.usedPercent;
+     o["needs_token_sync"]=snap.status.indexOf("401")>=0||snap.status.indexOf("403")>=0||
+                           snap.status.indexOf("expired")>=0||snap.status.indexOf("missing")>=0;
+     o["rate_limited"]=snap.status.indexOf("429")>=0||snap.status.indexOf("cooldown")>=0||snap.status.indexOf("rate limited")>=0;
+   };
+   if(cfg){
+     fillProvider(d["cursor"].to<JsonObject>(), latestCursor, &cfg->cursor, cfg->cursor.token.length()>0);
+     fillProvider(d["codex"].to<JsonObject>(), latestCodex, &cfg->codex, cfg->codex.token.length()>0);
+     fillProvider(d["claude"].to<JsonObject>(), latestClaude, &cfg->claude, cfg->claude.token.length()>0);
+     d["claude"]["cooldown_ms"]=ClaudeProvider::cooldownRemainingMs();
+     d["claude"]["plan_cached"]=cfg->claudePlan;
+   }
+   d["usage_ready"]=hasUsageSnapshot;
+   d["token_api_configured"]=cfg&&cfg->tokenApiKey.length()>=12;
+   d["sync_hint"]="powershell -File tools/sync-tokens.ps1";
+   httpDiagFill(d["http"].to<JsonArray>());
+   String advice;
+   if(latestCodex.status.indexOf("401")>=0||latestCodex.status.indexOf("403")>=0)
+     advice+="Codex token expired — run sync-tokens.ps1. ";
+   if(latestClaude.status.indexOf("429")>=0||latestClaude.status.indexOf("cooldown")>=0)
+     advice+="Claude rate-limited — wait or sync fresh OAuth token. ";
+   if(latestClaude.status.indexOf("transport")>=0||latestClaude.status.indexOf("timeout")>=0)
+     advice+="Claude transport timeout — retry after WiFi settles. ";
+   if(latestCursor.status.indexOf("transport")>=0||latestCursor.status.indexOf("401")>=0)
+     advice+="Cursor auth/transport issue — run sync-tokens.ps1. ";
+   if(!advice.length()) advice="Providers look healthy or still loading.";
+   d["advice"]=advice;
+   String s; serializeJson(d,s);
+   server.sendHeader("Cache-Control","no-store");
+   server.send(200,"application/json",s);
  });
  server.on("/api/reboot",HTTP_POST,[]{
    if(!authorizeSensitiveApi())return;
@@ -473,6 +565,7 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
    cfg->claude.token=sessionKey;
    if(orgId.length())cfg->claude.accountId=orgId;
    if(!saveConfig(*cfg)){server.send(500,"application/json","{\"ok\":false,\"error\":\"could not save claude session\"}");return;}
+   ClaudeProvider::clearCooldown();
    if(requestUsageRefresh)requestUsageRefresh();
    JsonDocument d;d["ok"]=true;d["claude_enabled"]=true;d["session_stored"]=true;d["org_stored"]=cfg->claude.accountId.length()>0;
    d["refresh_queued"]=requestUsageRefresh!=nullptr;

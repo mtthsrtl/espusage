@@ -8,4 +8,6 @@ credentials.*
 firmware.bin
 platformio.ini
 local-readme.md
+tools/.token-api-key
+tools/*.local.ps1
 

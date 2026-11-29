@@ -29,7 +29,12 @@ UsageSnapshot CodexProvider::fetch(const ProviderConfig &cfg, bool tls) {
   if (direct && !cfg.token.length()) { out.status="Codex access_token missing"; return out; }
   String url=direct?"https://chatgpt.com/backend-api/codex/usage":cfg.endpoint;
   JsonDocument d; String error;
-  if (!getJson(url, cfg, tls, d, error)) { out.status=error; return out; }
+  if (!getJson(url, cfg, tls, d, error)) {
+    out.status = error;
+    if (error == "HTTP 401" || error == "HTTP 403")
+      out.status = error + " (Codex token expired - run tools\\sync-tokens.ps1)";
+    return out;
+  }
   if (direct) {
     JsonVariant first=d["rate_limit"]["primary_window"],second=d["rate_limit"]["secondary_window"];
     int firstSeconds=first["limit_window_seconds"] | 0,secondSeconds=second["limit_window_seconds"] | 0;

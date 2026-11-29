@@ -128,6 +128,18 @@ void ClaudeProvider::seedPlanCache(const String &plan) {
   cachedClaudePlanAtMs = millis() ? millis() : 1;
 }
 
+void ClaudeProvider::clearCooldown() {
+  nextClaudeFetchMs = 0;
+  claudeBackoffMs = 0;
+  Serial.println("[usage][claude] Cooldown cleared");
+}
+
+uint32_t ClaudeProvider::cooldownRemainingMs() {
+  if (!nextClaudeFetchMs) return 0;
+  int32_t left = (int32_t)(nextClaudeFetchMs - millis());
+  return left > 0 ? (uint32_t)left : 0;
+}
+
 static void scheduleClaudeSuccess() {
   claudeBackoffMs = 0;
   nextClaudeFetchMs = millis() + CLAUDE_MIN_INTERVAL_MS;

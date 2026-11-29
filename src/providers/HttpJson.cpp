@@ -1,6 +1,7 @@
 #include "providers/HttpJson.h"
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
+#include <string.h>
 
 static const char *requestLabel(const String &url) {
   if (url.indexOf("chatgpt.com") >= 0) return "codex";
@@ -15,6 +16,53 @@ static bool isTransportError(int code) {
          code == HTTPC_ERROR_NOT_CONNECTED || code == HTTPC_ERROR_READ_TIMEOUT ||
          code == HTTPC_ERROR_SEND_PAYLOAD_FAILED || code == HTTPC_ERROR_SEND_HEADER_FAILED ||
          code == HTTPC_ERROR_TOO_LESS_RAM;
+}
+
+static HttpDiagEntry httpDiagSlots[4];
+
+static HttpDiagEntry *httpDiagSlot(const char *label) {
+  for (HttpDiagEntry &slot : httpDiagSlots) {
+    if (slot.label && slot.label[0] && strcmp(slot.label, label) == 0) return &slot;
+  }
+  for (HttpDiagEntry &slot : httpDiagSlots) {
+    if (!slot.label || !slot.label[0]) {
+      slot.label = label;
+      return &slot;
+    }
+  }
+  return &httpDiagSlots[0];
+}
+
+void httpDiagReset() {
+  for (HttpDiagEntry &slot : httpDiagSlots) {
+    slot.label = "";
+    slot.lastCode = 0;
+    slot.lastMs = 0;
+    slot.detail[0] = 0;
+  }
+}
+
+void httpDiagRecord(const char *label, int code, const String &detail) {
+  HttpDiagEntry *slot = httpDiagSlot(label);
+  slot->label = label;
+  slot->lastCode = code;
+  slot->lastMs = millis();
+  String trimmed = detail;
+  trimmed.trim();
+  if (trimmed.length() >= (int)sizeof(slot->detail)) trimmed = trimmed.substring(0, sizeof(slot->detail) - 1);
+  strncpy(slot->detail, trimmed.c_str(), sizeof(slot->detail) - 1);
+  slot->detail[sizeof(slot->detail) - 1] = 0;
+}
+
+void httpDiagFill(JsonArray out) {
+  for (const HttpDiagEntry &slot : httpDiagSlots) {
+    if (!slot.label || !slot.label[0] || !slot.lastMs) continue;
+    JsonObject row = out.add<JsonObject>();
+    row["provider"] = slot.label;
+    row["last_code"] = slot.lastCode;
+    row["age_ms"] = millis() - slot.lastMs;
+    row["detail"] = slot.detail;
+  }
 }
 
 static void breathe() {
@@ -37,6 +85,7 @@ static bool request(const String &method, const String &url, const ProviderConfi
   WiFiClientSecure *secureClient = new WiFiClientSecure();
   if (!secureClient) {
     error = "TLS client alloc failed";
+    httpDiagRecord(label, -100, error);
     return false;
   }
 
@@ -45,16 +94,19 @@ static bool request(const String &method, const String &url, const ProviderConfi
     // ESP32 has no maintained CA bundle in this firmware. Strict TLS needs a
     // custom CA in a future release; never downgrade a public request to HTTP.
     secureClient->setInsecure();
-    secureClient->setHandshakeTimeout(12);
-    secureClient->setTimeout(12);
+    const bool claudeHost = strcmp(label, "claude") == 0;
+    // Claude OAuth is slower; keep Cursor/Codex fail-fast to avoid panel stalls.
+    secureClient->setHandshakeTimeout(claudeHost ? 18 : 12);
+    secureClient->setTimeout(claudeHost ? 18 : 12);
     HTTPClient http;
     if (!http.begin(*secureClient, url)) {
       error = "connection setup failed";
+      httpDiagRecord(label, -101, error);
       delete secureClient;
       return false;
     }
-    http.setConnectTimeout(5000);
-    http.setTimeout(12000);
+    http.setConnectTimeout(claudeHost ? 8000 : 5000);
+    http.setTimeout(claudeHost ? 20000 : 12000);
     http.setReuse(false);
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
     const bool claudeOauth = url.indexOf("api.anthropic.com/api/oauth/") >= 0;
@@ -96,12 +148,14 @@ static bool request(const String &method, const String &url, const ProviderConfi
         breathe();
         continue;
       }
+      httpDiagRecord(label, code, error);
       delete secureClient;
       return false;
     }
     if (code < 200 || code >= 300) {
       error = "HTTP " + String(code);
       Serial.printf("[http][%s] HTTP %d\n", label, code);
+      httpDiagRecord(label, code, error);
       http.end();
       secureClient->stop();
       delete secureClient;
@@ -117,6 +171,7 @@ static bool request(const String &method, const String &url, const ProviderConfi
       error = "empty JSON body";
       Serial.printf("[http][%s] Empty body on HTTP %d, attempt %u/%u\n", label, code, attempt, maxAttempts);
       if (attempt < maxAttempts) { delay(200); breathe(); continue; }
+      httpDiagRecord(label, code, error);
       delete secureClient;
       return false;
     }
@@ -130,15 +185,18 @@ static bool request(const String &method, const String &url, const ProviderConfi
                     label, parse.c_str(), (unsigned)payload.length(), head.c_str());
       payload = "";
       if (attempt < maxAttempts) { delay(200); breathe(); continue; }
+      httpDiagRecord(label, code, error);
       delete secureClient;
       return false;
     }
     payload = "";
     if (attempt > 1) Serial.printf("[http][%s] Retry succeeded\n", label);
+    httpDiagRecord(label, code, "ok");
     delete secureClient;
     breathe();
     return true;
   }
+  httpDiagRecord(label, -1, error.length() ? error : "request failed");
   delete secureClient;
   return false;
 }
