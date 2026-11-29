@@ -40,12 +40,8 @@ function Get-ApiKey {
         $fromFile = (Get-Content -LiteralPath $KeyFile -Raw).Trim()
         if ($fromFile.Length -ge 12) { return $fromFile }
     }
-    $secure = Read-Host "Token webhook API key (saved to tools\.token-api-key)" -AsSecureString
-    $plain = [System.Net.NetworkCredential]::new("", $secure).Password
-    if ($plain.Length -lt 12) { throw "API key must be at least 12 characters (set it in the ESP web UI first)." }
-    [System.IO.File]::WriteAllText($KeyFile, $plain)
-    Write-Step "Saved API key to $KeyFile"
-    return $plain
+    # Firmware accepts token pushes from private LAN without a key.
+    return ""
 }
 
 function Get-Diagnostics {
@@ -169,7 +165,8 @@ if ($DiagnosticsOnly) {
 }
 
 $ApiKey = Get-ApiKey -Provided $ApiKey
-$body = @{ api_key = $ApiKey }
+$body = @{}
+if (-not [string]::IsNullOrWhiteSpace($ApiKey)) { $body.api_key = $ApiKey }
 $wantCodex = $Provider -in @("All", "Codex")
 $wantCursor = $Provider -in @("All", "Cursor")
 $wantClaude = $Provider -in @("All", "Claude")

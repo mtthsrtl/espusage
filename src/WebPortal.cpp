@@ -30,16 +30,35 @@ static bool hasArgValue(const String &name, const String &value) {
   return false;
 }
 
+static bool isPrivateLanClient() {
+  IPAddress ip = server.client().remoteIP();
+  // RFC1918 + link-local: home-lab token sync without remembering the webhook key.
+  if (ip[0] == 10) return true;
+  if (ip[0] == 192 && ip[1] == 168) return true;
+  if (ip[0] == 172 && ip[1] >= 16 && ip[1] <= 31) return true;
+  if (ip[0] == 127) return true;
+  return false;
+}
+
 static bool authorizeSensitiveApi() {
-  if (!cfg || cfg->tokenApiKey.length() < 12) {
+  String provided = server.arg("api_key");
+  provided.trim();
+  const bool keyConfigured = cfg && cfg->tokenApiKey.length() >= 12;
+  if (provided.length()) {
+    if (!keyConfigured || provided != cfg->tokenApiKey) {
+      server.send(401,"application/json","{\"ok\":false,\"error\":\"invalid API key\"}");
+      return false;
+    }
+    return true;
+  }
+  // No key in request: allow from private LAN so sync-tokens.ps1 is one click.
+  if (isPrivateLanClient()) return true;
+  if (!keyConfigured) {
     server.send(403,"application/json","{\"ok\":false,\"error\":\"API key is not configured\"}");
     return false;
   }
-  if (server.arg("api_key") != cfg->tokenApiKey) {
-    server.send(401,"application/json","{\"ok\":false,\"error\":\"invalid API key\"}");
-    return false;
-  }
-  return true;
+  server.send(401,"application/json","{\"ok\":false,\"error\":\"api_key required outside LAN\"}");
+  return false;
 }
 
 static void writeBigEndian32(uint32_t value, uint8_t *out) {
