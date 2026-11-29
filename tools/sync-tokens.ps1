@@ -118,6 +118,11 @@ print(row[0] if row else "")
         if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($token) -or $token -match '(?i)traceback|syntaxerror') {
             throw "Could not read Cursor token. Details: $token"
         }
+        # Newer Cursor builds encrypt the access token in-place (cursor-safe-storage).
+        # Pushing that blob overwrites a working session cookie and yields HTTP 401.
+        if ($token.StartsWith("cursor-safe-storage:")) {
+            throw "CURSOR_SAFE_STORAGE"
+        }
         return $token
     } finally {
         Remove-Item -LiteralPath $cursorPy -Force -ErrorAction SilentlyContinue
@@ -188,8 +193,21 @@ if ($wantCodex) {
 }
 
 if ($wantCursor) {
-    $body.cursor_token = Get-CursorToken
-    Write-Step "Cursor token ready."
+    try {
+        $body.cursor_token = Get-CursorToken
+        Write-Step "Cursor token ready."
+    } catch {
+        if ("$($_.Exception.Message)" -eq "CURSOR_SAFE_STORAGE" -or "$($_.Exception.Message)" -match "CURSOR_SAFE_STORAGE") {
+            Write-Step "Cursor token is encrypted (cursor-safe-storage) — skipping auto-sync."
+            Write-Step "Paste WorkosCursorSessionToken from browser cookies into the ESP web UI once."
+            if ($Provider -eq "Cursor") {
+                throw "Cursor auto-sync unavailable until Cursor stores a plaintext session token again."
+            }
+            $wantCursor = $false
+        } else {
+            throw
+        }
+    }
 }
 
 if ($wantClaude) {
