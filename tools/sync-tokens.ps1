@@ -102,31 +102,17 @@ function Refresh-CodexToken([string]$authPath) {
 }
 
 function Get-CursorToken {
-    $cursorDbPath = Join-Path $env:APPDATA "Cursor\User\globalStorage\state.vscdb"
-    if (-not (Test-Path -LiteralPath $cursorDbPath)) { throw "Cursor DB missing: $cursorDbPath" }
-    $cursorPy = Join-Path ([System.IO.Path]::GetTempPath()) ("espusage-cursor-{0}.py" -f [guid]::NewGuid().ToString("n"))
-    $body = @'
-import sqlite3, sys
-db = sqlite3.connect(sys.argv[1])
-row = db.execute("SELECT value FROM ItemTable WHERE key='cursorAuth/accessToken'").fetchone()
-print(row[0] if row else "")
-'@
-    [System.IO.File]::WriteAllText($cursorPy, $body)
-    try {
-        $out = & python $cursorPy $cursorDbPath 2>&1
-        $token = ($out | Out-String).Trim()
-        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($token) -or $token -match '(?i)traceback|syntaxerror') {
-            throw "Could not read Cursor token. Details: $token"
-        }
-        # Newer Cursor builds encrypt the access token in-place (cursor-safe-storage).
-        # Pushing that blob overwrites a working session cookie and yields HTTP 401.
-        if ($token.StartsWith("cursor-safe-storage:")) {
-            throw "CURSOR_SAFE_STORAGE"
-        }
-        return $token
-    } finally {
-        Remove-Item -LiteralPath $cursorPy -Force -ErrorAction SilentlyContinue
+    $reader = Join-Path $ScriptDir "read-cursor-token.py"
+    if (-not (Test-Path -LiteralPath $reader)) { throw "Missing $reader" }
+    $out = & python $reader 2>&1
+    $token = ($out | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($token) -or $token -match '(?i)traceback|syntaxerror|missing|required') {
+        throw "Could not decrypt Cursor token. Install: python -m pip install pywin32 pycryptodome==3.21.0. Details: $token"
     }
+    if ($token.StartsWith("cursor-safe-storage:")) {
+        throw "Cursor token still encrypted after decrypt helper."
+    }
+    return $token
 }
 
 function Refresh-ClaudeToken([string]$path) {
@@ -193,21 +179,8 @@ if ($wantCodex) {
 }
 
 if ($wantCursor) {
-    try {
-        $body.cursor_token = Get-CursorToken
-        Write-Step "Cursor token ready."
-    } catch {
-        if ("$($_.Exception.Message)" -eq "CURSOR_SAFE_STORAGE" -or "$($_.Exception.Message)" -match "CURSOR_SAFE_STORAGE") {
-            Write-Step "Cursor token is encrypted (cursor-safe-storage) — skipping auto-sync."
-            Write-Step "Paste WorkosCursorSessionToken from browser cookies into the ESP web UI once."
-            if ($Provider -eq "Cursor") {
-                throw "Cursor auto-sync unavailable until Cursor stores a plaintext session token again."
-            }
-            $wantCursor = $false
-        } else {
-            throw
-        }
-    }
+    $body.cursor_token = Get-CursorToken
+    Write-Step "Cursor token ready (decrypted session)."
 }
 
 if ($wantClaude) {
@@ -230,9 +203,21 @@ if (-not $result.ok) { throw "Device rejected token update: $($result | ConvertT
 Write-Step ("Updated: codex={0} cursor={1} claude={2} refresh_queued={3}" -f `
     $result.codex_token_updated, $result.cursor_token_updated, $result.claude_token_updated, $result.refresh_queued)
 
-Start-Sleep -Seconds 8
+Write-Step "Waiting for device refresh..."
+$deadline = (Get-Date).AddSeconds(45)
+$diag = $null
+do {
+    Start-Sleep -Seconds 5
+    try {
+        $diag = Get-Diagnostics
+        $httpOk = @($diag.http | Where-Object { $_.detail -eq "ok" }).Count
+        if ($diag.cursor.ok -and $diag.codex.ok -and ($diag.claude.ok -or $diag.claude.rate_limited)) { break }
+        if ($httpOk -ge 2 -and ((Get-Date) -gt $deadline.AddSeconds(-15))) { break }
+    } catch { }
+} while ((Get-Date) -lt $deadline)
 try {
-    Show-Diagnostics (Get-Diagnostics)
+    if (-not $diag) { $diag = Get-Diagnostics }
+    Show-Diagnostics $diag
 } catch {
     Write-Step "Diagnostics not ready yet: $($_.Exception.Message)"
 }
