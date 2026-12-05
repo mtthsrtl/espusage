@@ -62,9 +62,9 @@ static lv_obj_t *printNozzleBar = nullptr, *printBedBar = nullptr, *printNozzleT
 static lv_obj_t *printPartFanBar = nullptr, *printAuxFanBar = nullptr;
 static lv_obj_t *printModeLabel = nullptr, *printNetworkLabel = nullptr;
 static lv_obj_t *printWifiLabel = nullptr, *printQualityLabel = nullptr, *printRefreshLabel = nullptr;
-static lv_obj_t *printAmsHumidityLabel = nullptr, *printAmsTempLabel = nullptr;
+static lv_obj_t *printAmsHumidityLabel = nullptr, *printAmsTempLabel = nullptr, *printAmsBar = nullptr;
 static uint8_t printAmsOkMax = 32, printAmsGoodMax = 40, printAmsWarnMax = 45;
-static constexpr int PRINT_NOZZLE_BAR_X = 20, PRINT_NOZZLE_BAR_Y = 306, PRINT_NOZZLE_BAR_W = 200, PRINT_NOZZLE_BAR_H = 14;
+static constexpr int PRINT_NOZZLE_BAR_X = 20, PRINT_NOZZLE_BAR_Y = 368, PRINT_NOZZLE_BAR_W = 200, PRINT_NOZZLE_BAR_H = 12;
 static constexpr int PRINT_NOZZLE_TEMP_MAX = 250;
 static uint8_t warningLevel = 70, criticalLevel = 90;
 static uint32_t backgroundColorValue = 0;
@@ -563,12 +563,22 @@ static void buildPrintScreen(uint32_t bg) {
 
   printLayerLabel = label(printScreen, "LAYER -- / --", &lv_font_montserrat_16, C(0xF2F2F2));
   lv_obj_set_pos(printLayerLabel, 20, 204);
-  printLayerBar = makePrintBar(printScreen, 20, 228, 440, 18, 0x5B9BD5);
+  printLayerBar = makePrintBar(printScreen, 20, 228, 440, 14, 0x5B9BD5);
 
-  lv_obj_t *nozzleCap = label(printScreen, "NOZZLE", &lv_font_montserrat_14, C(0x929292));
-  lv_obj_set_pos(nozzleCap, 20, 262);
-  printNozzleLabel = label(printScreen, "-- C", &lv_font_montserrat_16, C(0xF2F2F2));
-  lv_obj_set_pos(printNozzleLabel, 20, 282);
+  // Prominent AMS climate block (Shelly BLU H&T).
+  lv_obj_t *amsCap = label(printScreen, "AMS HUMIDITY", &lv_font_montserrat_14, C(0x929292));
+  lv_obj_set_pos(amsCap, 20, 252);
+  printAmsHumidityLabel = label(printScreen, "--%", &lv_font_montserrat_32, C(0xA0A8B4));
+  lv_obj_set_pos(printAmsHumidityLabel, 20, 272);
+  printAmsTempLabel = label(printScreen, "-- C", &lv_font_montserrat_20, C(0xA0A8B4));
+  lv_obj_align(printAmsTempLabel, LV_ALIGN_TOP_RIGHT, -20, 284);
+  printAmsBar = makePrintBar(printScreen, 20, 316, 440, 22, 0x35D078);
+  lv_bar_set_range(printAmsBar, 0, 100);
+
+  lv_obj_t *nozzleCap = label(printScreen, "NOZZLE", &lv_font_montserrat_12, C(0x929292));
+  lv_obj_set_pos(nozzleCap, 20, 348);
+  printNozzleLabel = label(printScreen, "-- C", &lv_font_montserrat_14, C(0xF2F2F2));
+  lv_obj_set_pos(printNozzleLabel, 90, 348);
   printNozzleBar = makePrintBar(printScreen, PRINT_NOZZLE_BAR_X, PRINT_NOZZLE_BAR_Y, PRINT_NOZZLE_BAR_W, PRINT_NOZZLE_BAR_H, 0xF0A020);
   lv_bar_set_range(printNozzleBar, 0, PRINT_NOZZLE_TEMP_MAX);
   printNozzleTargetMarker = lv_obj_create(printScreen);
@@ -582,30 +592,18 @@ static void buildPrintScreen(uint32_t bg) {
   lv_obj_clear_flag(printNozzleTargetMarker, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_flag(printNozzleTargetMarker, LV_OBJ_FLAG_HIDDEN);
 
-  lv_obj_t *bedCap = label(printScreen, "BED", &lv_font_montserrat_14, C(0x929292));
-  lv_obj_set_pos(bedCap, 250, 262);
-  printBedLabel = label(printScreen, "-- C", &lv_font_montserrat_16, C(0xF2F2F2));
-  lv_obj_set_pos(printBedLabel, 250, 282);
-  printBedBar = makePrintBar(printScreen, 250, 306, 210, 14, 0xE06C75);
+  lv_obj_t *bedCap = label(printScreen, "BED", &lv_font_montserrat_12, C(0x929292));
+  lv_obj_set_pos(bedCap, 250, 348);
+  printBedLabel = label(printScreen, "-- C", &lv_font_montserrat_14, C(0xF2F2F2));
+  lv_obj_set_pos(printBedLabel, 300, 348);
+  printBedBar = makePrintBar(printScreen, 250, 368, 210, 12, 0xE06C75);
 
-  lv_obj_t *partCap = label(printScreen, "PART FAN", &lv_font_montserrat_14, C(0x929292));
-  lv_obj_set_pos(partCap, 20, 338);
-  printPartFanLabel = label(printScreen, "--%", &lv_font_montserrat_16, C(0xF2F2F2));
-  lv_obj_set_pos(printPartFanLabel, 20, 358);
-  printPartFanBar = makePrintBar(printScreen, 20, 382, 200, 14, 0x56C2D6);
-
-  lv_obj_t *auxCap = label(printScreen, "AUX FAN", &lv_font_montserrat_14, C(0x929292));
-  lv_obj_set_pos(auxCap, 250, 338);
-  printAuxFanLabel = label(printScreen, "--%", &lv_font_montserrat_16, C(0xF2F2F2));
-  lv_obj_set_pos(printAuxFanLabel, 250, 358);
-  printAuxFanBar = makePrintBar(printScreen, 250, 382, 210, 14, 0x7AA2F7);
-
-  lv_obj_t *amsCap = label(printScreen, "AMS", &lv_font_montserrat_14, C(0x929292));
-  lv_obj_set_pos(amsCap, 20, 408);
-  printAmsHumidityLabel = label(printScreen, "RH --%", &lv_font_montserrat_16, C(0xA0A8B4));
-  lv_obj_set_pos(printAmsHumidityLabel, 70, 406);
-  printAmsTempLabel = label(printScreen, "-- C", &lv_font_montserrat_16, C(0xA0A8B4));
-  lv_obj_set_pos(printAmsTempLabel, 250, 406);
+  printPartFanLabel = label(printScreen, "PART --%", &lv_font_montserrat_14, C(0xA0A8B4));
+  lv_obj_set_pos(printPartFanLabel, 20, 392);
+  printPartFanBar = nullptr;
+  printAuxFanLabel = label(printScreen, "AUX --%", &lv_font_montserrat_14, C(0xA0A8B4));
+  lv_obj_set_pos(printAuxFanLabel, 250, 392);
+  printAuxFanBar = nullptr;
 
   printWifiLabel = label(printScreen, "WIFI --", &lv_font_montserrat_12, C(0xA0A8B4));
   lv_obj_set_pos(printWifiLabel, 20, 448);
@@ -1208,34 +1206,39 @@ void displayUpdatePrint(const BambuStatus &status) {
   }
   if (printBedBar) lv_bar_set_value(printBedBar, tempBar(status.bedTemp, status.bedTarget), LV_ANIM_OFF);
   if (printPartFanLabel) {
-    String text = status.partFanPercent >= 0 ? (String(status.partFanPercent) + "%") : "--%";
+    String text = status.partFanPercent >= 0 ? ("PART " + String(status.partFanPercent) + "%") : "PART --%";
     lv_label_set_text(printPartFanLabel, text.c_str());
   }
   if (printAuxFanLabel) {
-    String text = status.auxFanPercent >= 0 ? (String(status.auxFanPercent) + "%") : "--%";
+    String text = status.auxFanPercent >= 0 ? ("AUX " + String(status.auxFanPercent) + "%") : "AUX --%";
     lv_label_set_text(printAuxFanLabel, text.c_str());
   }
   if (printPartFanBar) lv_bar_set_value(printPartFanBar, status.partFanPercent >= 0 ? status.partFanPercent : 0, LV_ANIM_OFF);
   if (printAuxFanBar) lv_bar_set_value(printAuxFanBar, status.auxFanPercent >= 0 ? status.auxFanPercent : 0, LV_ANIM_OFF);
-  if (printAmsHumidityLabel) {
+  {
     uint32_t color = 0xA0A8B4;
-    String text = "RH --%";
+    int humidity = status.amsHumidity >= 0 ? constrain((int)lroundf(status.amsHumidity), 0, 100) : 0;
     if (status.amsHumidity >= 0) {
-      text = "RH " + String(status.amsHumidity, 0) + "%";
       if (status.amsHumidity < printAmsOkMax) color = 0x35D078;
       else if (status.amsHumidity < printAmsGoodMax) color = 0x9BE15D;
       else if (status.amsHumidity < printAmsWarnMax) color = 0xF0A020;
       else color = 0xE06C75;
-    } else if (status.amsStatus.length()) {
-      text = status.amsStatus.substring(0, 18);
     }
-    lv_label_set_text(printAmsHumidityLabel, text.c_str());
-    lv_obj_set_style_text_color(printAmsHumidityLabel, C(color), 0);
-  }
-  if (printAmsTempLabel) {
-    String text = status.amsTemperatureC >= -40 ? (String(status.amsTemperatureC, 1) + " C") : "-- C";
-    lv_label_set_text(printAmsTempLabel, text.c_str());
-    lv_obj_set_style_text_color(printAmsTempLabel, C(status.amsOk ? 0xF2F2F2 : 0xA0A8B4), 0);
+    if (printAmsHumidityLabel) {
+      String text = status.amsHumidity >= 0 ? (String(status.amsHumidity, 0) + "%")
+                                            : (status.amsStatus.length() ? status.amsStatus.substring(0, 12) : "--%");
+      lv_label_set_text(printAmsHumidityLabel, text.c_str());
+      lv_obj_set_style_text_color(printAmsHumidityLabel, C(color), 0);
+    }
+    if (printAmsTempLabel) {
+      String text = status.amsTemperatureC >= -40 ? (String(status.amsTemperatureC, 1) + " C") : "-- C";
+      lv_label_set_text(printAmsTempLabel, text.c_str());
+      lv_obj_set_style_text_color(printAmsTempLabel, C(status.amsOk ? 0xF2F2F2 : 0xA0A8B4), 0);
+    }
+    if (printAmsBar) {
+      lv_obj_set_style_bg_color(printAmsBar, C(color), LV_PART_INDICATOR);
+      lv_bar_set_value(printAmsBar, status.amsHumidity >= 0 ? humidity : 0, LV_ANIM_OFF);
+    }
   }
   if (printWifiLabel) {
     String wifi = "WIFI --";
