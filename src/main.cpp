@@ -73,21 +73,33 @@ static void requestUsageRefresh() {
   Serial.println("[usage][webhook] Immediate refresh requested");
 }
 
+static void paintUsageFromCache() {
+  bool rotateSecondary = config.codex.enabled && config.codex.token.length() > 0 &&
+                         config.claude.enabled && config.claude.token.length() > 0;
+  displayUpdate(cs, us, ls, rotateSecondary, config.warningPercent, config.criticalPercent, config.refreshMinutes);
+  webUpdateUsage(cs, us, ls);
+}
+
+static void paintPrintFromCache() {
+  BambuStatus status = bambu.snapshot();
+  ShellyStatus ams = shelly.snapshot();
+  status.amsOk = ams.ok;
+  status.amsHumidity = ams.humidity;
+  status.amsTemperatureC = ams.temperatureC;
+  status.amsStatus = ams.status;
+  displayUpdatePrint(status);
+  webUpdatePrint(status);
+}
+
 static void handleBambuSessionApplied() {
   bambu.configure(config.bambu);
   Serial.printf("[bambu][session] Applied cloud session user=%s serial=%s token=%s\n",
                 config.bambu.userId.c_str(), config.bambu.serial.c_str(),
                 config.bambu.cloudToken.length() ? "stored" : "missing");
-  if (displayGetScreen() == DisplayScreen::Print) {
-    bambu.setActive(true);
-    shelly.configure(config.shelly);
-    shelly.setActive(config.shelly.enabled);
-    BambuStatus status = bambu.snapshot();
-    ShellyStatus ams = shelly.snapshot();
-    status.amsOk = ams.ok; status.amsHumidity = ams.humidity; status.amsTemperatureC = ams.temperatureC; status.amsStatus = ams.status;
-    displayUpdatePrint(status);
-    webUpdatePrint(status);
-  }
+  bambu.setActive(config.bambu.enabled);
+  shelly.configure(config.shelly);
+  shelly.setActive(config.shelly.enabled);
+  paintPrintFromCache();
 }
 
 static void handleShellySessionApplied() {
@@ -95,17 +107,10 @@ static void handleShellySessionApplied() {
   Serial.printf("[shelly][session] Applied AMS sensor id=%s server=%s key=%s\n",
                 config.shelly.deviceId.c_str(), config.shelly.server.c_str(),
                 config.shelly.authKey.length() ? "stored" : "missing");
-  bool onPrint = displayGetScreen() == DisplayScreen::Print;
-  shelly.setActive(onPrint && config.shelly.enabled);
+  shelly.setActive(config.shelly.enabled);
   if (config.shelly.enabled) shelly.refreshNow(config.verifyTls);
-  ShellyStatus ams = shelly.snapshot();
-  webUpdateShelly(ams);
-  if (onPrint) {
-    BambuStatus status = bambu.snapshot();
-    status.amsOk = ams.ok; status.amsHumidity = ams.humidity; status.amsTemperatureC = ams.temperatureC; status.amsStatus = ams.status;
-    displayUpdatePrint(status);
-    webUpdatePrint(status);
-  }
+  webUpdateShelly(shelly.snapshot());
+  paintPrintFromCache();
 }
 
 static bool handleShellyRefresh() {
@@ -130,29 +135,28 @@ static bool handleViewChange(const char *screen) {
   else if (name == "print") target = DisplayScreen::Print;
   else if (name == "usage") target = DisplayScreen::Usage;
   else return false;
+  if (target == current) {
+    if (target == DisplayScreen::Print) paintPrintFromCache();
+    else paintUsageFromCache();
+    return true;
+  }
 
   if (target == DisplayScreen::Print) {
     if (!config.bambu.enabled) {
       Serial.println("[display][view] Print screen disabled in config");
       return false;
     }
-    bambu.configure(config.bambu);
-    shelly.configure(config.shelly);
-    if (!displaySetScreen(DisplayScreen::Print)) return false;
+    // Keep MQTT/Shelly warm in background; just show the latest cached snapshot.
     bambu.setActive(true);
     shelly.setActive(config.shelly.enabled);
-    BambuStatus status = bambu.snapshot();
-    ShellyStatus ams = shelly.snapshot();
-    status.amsOk = ams.ok; status.amsHumidity = ams.humidity; status.amsTemperatureC = ams.temperatureC; status.amsStatus = ams.status;
-    displayUpdatePrint(status);
-    webUpdatePrint(status);
+    if (!displaySetScreen(DisplayScreen::Print)) return false;
+    paintPrintFromCache();
     return true;
   }
 
-  bambu.setActive(false);
-  shelly.setActive(false);
-  webUpdatePrint(bambu.snapshot());
-  return displaySetScreen(DisplayScreen::Usage);
+  if (!displaySetScreen(DisplayScreen::Usage)) return false;
+  paintUsageFromCache();
+  return true;
 }
 
 static void updateAutomaticReboot() {
@@ -417,9 +421,10 @@ void setup(){
   ls.provider="Claude"; ls.status=config.claude.enabled?"loading":"disabled";
   bool rotateSecondary=config.codex.enabled&&config.codex.token.length()>0&&config.claude.enabled&&config.claude.token.length()>0;
   displayUpdate(cs,us,ls,rotateSecondary,config.warningPercent,config.criticalPercent,config.refreshMinutes);
-  bambu.configure(config.bambu);bambu.setActive(false);
-  shelly.configure(config.shelly);shelly.setActive(false);
+  bambu.configure(config.bambu);bambu.setActive(config.bambu.enabled);
+  shelly.configure(config.shelly);shelly.setActive(config.shelly.enabled);
   if(config.shelly.enabled){shelly.refreshNow(config.verifyTls);webUpdateShelly(shelly.snapshot());}
+  if(config.bambu.enabled) paintPrintFromCache();
   haMqttBegin(config);
   webBegin(config,!connected,requestUsageRefresh,handleViewChange,handleBambuSessionApplied,handleShellySessionApplied,handleShellyRefresh);
   Serial.println("[boot] Web portal ready");
@@ -506,9 +511,8 @@ void loop(){
     }else ls=freshClaude;
     Serial.printf("[usage][claude] %s\n",ls.status.c_str());
     pumpLocalServices();
-    bool rotateSecondary=config.codex.enabled&&config.codex.token.length()>0&&config.claude.enabled&&config.claude.token.length()>0;
-    if(displayGetScreen()==DisplayScreen::Usage) displayUpdate(cs,us,ls,rotateSecondary,config.warningPercent,config.criticalPercent,config.refreshMinutes);
-    webUpdateUsage(cs,us,ls);
+    // Always refresh the off-screen usage widgets so switching back is instant.
+    paintUsageFromCache();
     haMqttPublish(us, cs, ls, buildDeviceMeta());
   }
   delay(5);
