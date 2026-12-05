@@ -427,8 +427,12 @@ void setup(){
 void loop(){
   displayLoop(); webLoop(); updateDisplayPower(); updateAutomaticReboot();
   haMqttLoop();
+  // Prefer Bambu MQTT servicing; Shelly HTTPS can block and drop print progress frames.
+  bambu.loop();
   bambu.loop();
   shelly.loop(config.verifyTls);
+  bambu.loop();
+  bambu.loop();
   {
     static uint32_t lastShellyUiMs = 0;
     ShellyStatus ams = shelly.snapshot();

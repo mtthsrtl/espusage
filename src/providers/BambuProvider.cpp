@@ -503,6 +503,7 @@ void BambuClient::handleMessage(const char *topic, const uint8_t *payload, unsig
   printFilter["layer_num"] = true;
   printFilter["total_layer_num"] = true;
   printFilter["spd_mag"] = true;
+  printFilter["spd_lvl"] = true;
   printFilter["stg_cur"] = true;
   printFilter["cooling_fan_speed"] = true;
   printFilter["big_fan1_speed"] = true;
@@ -520,7 +521,12 @@ void BambuClient::handleMessage(const char *topic, const uint8_t *payload, unsig
   if (!doc["print"].is<JsonObject>()) return;
   JsonObject print = doc["print"].as<JsonObject>();
 
-  if (print["gcode_state"].is<const char *>()) latest.state = print["gcode_state"].as<const char *>();
+  // Accept string/number variants; filtered JSON sometimes fails strict is<const char*>().
+  if (!print["gcode_state"].isNull()) {
+    const char *state = print["gcode_state"].as<const char *>();
+    latest.state = state ? state : print["gcode_state"].as<String>();
+    latest.state.trim();
+  }
   if (!print["mc_percent"].isNull()) latest.percent = print["mc_percent"].as<int>();
   if (!print["mc_remaining_time"].isNull()) latest.remainingMinutes = print["mc_remaining_time"].as<int>();
   if (!print["nozzle_temper"].isNull()) latest.nozzleTemp = print["nozzle_temper"].as<float>();
@@ -530,6 +536,11 @@ void BambuClient::handleMessage(const char *topic, const uint8_t *payload, unsig
   if (!print["layer_num"].isNull()) latest.layer = print["layer_num"].as<int>();
   if (!print["total_layer_num"].isNull()) latest.totalLayers = print["total_layer_num"].as<int>();
   if (!print["spd_mag"].isNull()) latest.speedPercent = print["spd_mag"].as<int>();
+  else if (!print["spd_lvl"].isNull()) {
+    // spd_lvl is 1..4 style on some firmwares; map roughly to percent when spd_mag absent.
+    int lvl = print["spd_lvl"].as<int>();
+    if (lvl > 0 && lvl <= 4) latest.speedPercent = lvl * 25;
+  }
   if (!print["stg_cur"].isNull()) {
     latest.stageId = print["stg_cur"].as<int>();
     latest.stage = stageLabel(latest.stageId);
@@ -580,8 +591,12 @@ void BambuClient::loop() {
     return;
   }
   latest.connected = true;
-  mqttClient.loop();
-  if (millis() - lastPushAllMs > 60000UL) requestPushAll();
+  // Drain several packets per tick; Shelly HTTPS elsewhere can starve MQTT otherwise.
+  for (uint8_t i = 0; i < 8; ++i) mqttClient.loop();
+
+  bool missingProgress = latest.state.length() == 0 || latest.percent < 0 || latest.remainingMinutes < 0;
+  uint32_t pushInterval = missingProgress ? 15000UL : 60000UL;
+  if (millis() - lastPushAllMs > pushInterval) requestPushAll();
 }
 
 BambuStatus BambuClient::snapshot() const {

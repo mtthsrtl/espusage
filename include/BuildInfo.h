@@ -1,3 +1,3 @@
 #pragma once
 
-static constexpr const char *BUILD_VERSION = "0.12.10.2";
+static constexpr const char *BUILD_VERSION = "0.12.10.3";

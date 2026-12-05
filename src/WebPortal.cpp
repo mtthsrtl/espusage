@@ -706,6 +706,14 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
    d["mqtt_connected"]=hasPrintSnapshot&&latestPrint.connected; d["mqtt_active"]=hasPrintSnapshot&&latestPrint.active;
    d["needs_verify_code"]=hasPrintSnapshot&&latestPrint.needsVerifyCode;
    d["print_status"]=hasPrintSnapshot?latestPrint.status:"";
+   d["print_state"]=hasPrintSnapshot?latestPrint.state:"";
+   d["print_percent"]=hasPrintSnapshot?latestPrint.percent:-1;
+   d["print_eta_min"]=hasPrintSnapshot?latestPrint.remainingMinutes:-1;
+   d["print_speed_pct"]=hasPrintSnapshot?latestPrint.speedPercent:-1;
+   d["print_stage"]=hasPrintSnapshot?latestPrint.stage:"";
+   d["nozzle_c"]=hasPrintSnapshot?latestPrint.nozzleTemp:-1;
+   d["bed_c"]=hasPrintSnapshot?latestPrint.bedTemp:-1;
+   d["print_age_ms"]=hasPrintSnapshot&&latestPrint.lastMessageMs?millis()-latestPrint.lastMessageMs:0;
    String s; serializeJson(d,s); server.sendHeader("Cache-Control","no-store"); server.send(200,"application/json",s);
  });
  auto handleDisplayPowerToggle=[](){

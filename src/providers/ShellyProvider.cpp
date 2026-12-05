@@ -123,10 +123,11 @@ bool ShellyClient::fetch(bool verifyTls) {
   auto oneAttempt = [&](const char *method) -> bool {
     WiFiClientSecure client;
     client.setInsecure();
-    client.setHandshakeTimeout(8);
+    client.setHandshakeTimeout(5);
     HTTPClient http;
-    http.setConnectTimeout(8000);
-    http.setTimeout(10000);
+    // Keep Shelly short so Bambu MQTT is not starved on the print screen.
+    http.setConnectTimeout(5000);
+    http.setTimeout(6000);
     http.setReuse(false);
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
 
@@ -169,17 +170,19 @@ bool ShellyClient::fetch(bool verifyTls) {
     return parsePayload(payload, code);
   };
 
-  // GET first (common for Shelly Cloud status), then POST form body.
+  // Prefer a single GET; POST only if GET fails and we are not on the hot print path.
   if (oneAttempt("GET")) {
     failBackoffMs = 5000;
     return true;
   }
-  yield();
-  delay(150);
-  yield();
-  if (oneAttempt("POST")) {
-    failBackoffMs = 5000;
-    return true;
+  if (!wantActive) {
+    yield();
+    delay(100);
+    yield();
+    if (oneAttempt("POST")) {
+      failBackoffMs = 5000;
+      return true;
+    }
   }
   failBackoffMs = min(failBackoffMs * 2, (uint32_t)60000);
   return false;
@@ -192,11 +195,12 @@ bool ShellyClient::refreshNow(bool verifyTls) {
 
 void ShellyClient::loop(bool verifyTls) {
   if (!configured || !config.enabled) return;
-  // Keep a background keepalive even off the print screen so the first paint has data.
-  // Aggressive polling only while the print screen is active.
-  uint32_t interval = wantActive ? (uint32_t)config.pollSeconds * 1000UL : max((uint32_t)config.pollSeconds * 1000UL, 120000UL);
-  if (wantActive && interval < 20000) interval = 20000;
-  if (!latest.ok) interval = min(interval, failBackoffMs);
+  // Background keepalive off-print; slower while print screen is active so MQTT stays responsive.
+  uint32_t interval = (uint32_t)config.pollSeconds * 1000UL;
+  uint32_t floorMs = wantActive ? 90000UL : 120000UL;
+  if (interval < floorMs) interval = floorMs;
+  if (latest.ok && wantActive && interval < 90000UL) interval = 90000UL;
+  if (!latest.ok && failBackoffMs < interval) interval = failBackoffMs;
   if (lastFetchMs && (int32_t)(millis() - lastFetchMs) < (int32_t)interval) return;
   lastFetchMs = millis();
   fetch(verifyTls);
