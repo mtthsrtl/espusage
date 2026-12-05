@@ -79,11 +79,11 @@ struct AppConfig {
   uint16_t displayOffUntilMinutes = 7 * 60;
   bool showCursorModels = true;
   bool showCursorOther = true;
-  bool showCursorOnDemand = true;
-  bool showCursorThirtyMinute = true;
+  bool showCursorOnDemand = false;
+  bool showCursorThirtyMinute = false;
   bool showCodexFiveHour = true;
   bool showCodexWeekly = true;
-  bool showCodexThirtyMinute = true;
+  bool showCodexThirtyMinute = false;
 };
 
 bool loadConfig(AppConfig &cfg);

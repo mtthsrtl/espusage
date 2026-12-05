@@ -50,12 +50,12 @@ bool loadConfig(AppConfig &c) {
   if (c.displayOffUntilMinutes > 1439) c.displayOffUntilMinutes = 7 * 60;
   c.showCursorModels = prefs.getBool("show_cur_main", true);
   c.showCursorOther = prefs.getBool("show_cur_other", true);
-  c.showCursorOnDemand = prefs.getBool("show_cur_od", true);
-  c.showCursorThirtyMinute = prefs.getBool("show_cur_30m", true);
+  c.showCursorOnDemand = prefs.getBool("show_cur_od", false);
+  c.showCursorThirtyMinute = prefs.getBool("show_cur_30m", false);
   uint8_t uiConfigVersion = prefs.getUChar("ui_ver", 0);
   c.showCodexFiveHour = prefs.getBool("show_cdx_5h", true);
   c.showCodexWeekly = prefs.getBool("show_cdx_7d", true);
-  c.showCodexThirtyMinute = prefs.getBool("show_cdx_30m", true);
+  c.showCodexThirtyMinute = prefs.getBool("show_cdx_30m", false);
   c.bambu.enabled = prefs.getBool("bambu_on", false);
   c.bambu.mode = prefs.getUChar("bambu_mode", 0) ? 1 : 0;
   c.bambu.region = prefs.getUChar("bambu_region", 0) ? 1 : 0;

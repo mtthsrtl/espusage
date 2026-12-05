@@ -37,19 +37,24 @@ static uint32_t touchDownEvents = 0, touchUpEvents = 0, touchTapEvents = 0, touc
 static uint32_t touchLastCallbackMs = 0, touchFallbackReads = 0;
 static lv_indev_t *touchInputDevice = nullptr;
 
-static lv_obj_t *networkLabel, *modeLabel, *providerStatusLabels[2], *providerPlanLabels[2];
-static lv_obj_t *providerTitleLabels[2], *providerIcons[2];
-static lv_obj_t *nameLabels[5], *statusLabels[5], *values[5], *bars[5], *paceMarkers[5], *resetLabels[5], *rows[5];
+static constexpr uint8_t METRIC_COUNT = 6;
+static constexpr uint8_t PROVIDER_COUNT = 3;
+static lv_obj_t *networkLabel, *modeLabel, *providerStatusLabels[PROVIDER_COUNT], *providerPlanLabels[PROVIDER_COUNT];
+static lv_obj_t *providerTitleLabels[PROVIDER_COUNT], *providerIcons[PROVIDER_COUNT];
+static lv_obj_t *nameLabels[METRIC_COUNT], *statusLabels[METRIC_COUNT], *values[METRIC_COUNT], *bars[METRIC_COUNT];
+static lv_obj_t *paceMarkers[METRIC_COUNT], *resetLabels[METRIC_COUNT], *rows[METRIC_COUNT];
 static lv_obj_t *paceRows[2], *paceValues[2], *paceMeta[2], *paceColumns[2][6];
-static int barWidths[5], barHeights[5], barOffsets[5], barTops[5], markerY[5], paceChartBaseline[2], paceChartMaxHeight[2];
-static String rowNames[5] = {"CURSOR MODELS","OTHER MODELS","ON DEMAND","5-HOUR LIMIT","WEEKLY LIMIT"};
-static const char *columnNames[5] = {"CUR", "OTH", "OD", "5H", "WK"};
-static UsageWindow rowData[5];
-static String rowStatus[5], networkAddress;
+static int barWidths[METRIC_COUNT], barHeights[METRIC_COUNT], barOffsets[METRIC_COUNT], barTops[METRIC_COUNT], markerY[METRIC_COUNT];
+static int paceChartBaseline[2], paceChartMaxHeight[2];
+static String rowNames[METRIC_COUNT] = {
+  "CURSOR MODELS", "OTHER MODELS",
+  "5-HOUR LIMIT", "WEEKLY LIMIT",
+  "5-HOUR LIMIT", "WEEKLY LIMIT"
+};
+static const char *columnNames[METRIC_COUNT] = {"CUR", "OTH", "5H", "WK", "5H", "WK"};
+static UsageWindow rowData[METRIC_COUNT];
+static String rowStatus[METRIC_COUNT], networkAddress;
 static UsageSnapshot latestCodex, latestCursor, latestClaude;
-static bool rotateCodexClaude = false;
-static bool showClaudePanel = false;
-static uint32_t lastSecondaryRotateMs = 0;
 static bool availableView = false;
 static DisplayScreen activeScreen = DisplayScreen::Usage;
 static lv_obj_t *usageScreen = nullptr, *printScreen = nullptr;
@@ -115,17 +120,10 @@ static void updateProviderStatus(uint8_t provider, const UsageSnapshot &snapshot
   lv_label_set_text(providerStatusLabels[provider], text.c_str());
 }
 
-static const UsageSnapshot &activeSecondarySnapshot() {
-  if (rotateCodexClaude) return showClaudePanel ? latestClaude : latestCodex;
-  if (latestClaude.ok && !latestCodex.ok) return latestClaude;
-  if (latestClaude.status != "disabled" && latestCodex.status == "disabled") return latestClaude;
-  return latestCodex;
-}
-
 static String formatPlanBadge(String plan);
 
 static void layoutPlanBadgeAfterTitle(uint8_t provider) {
-  if (!providerTitleLabels[provider] || !providerPlanLabels[provider]) return;
+  if (provider >= PROVIDER_COUNT || !providerTitleLabels[provider] || !providerPlanLabels[provider]) return;
   if (lv_obj_has_flag(providerPlanLabels[provider], LV_OBJ_FLAG_HIDDEN)) return;
   lv_obj_update_layout(providerTitleLabels[provider]);
   lv_coord_t titleX = lv_obj_get_x(providerTitleLabels[provider]);
@@ -135,39 +133,19 @@ static void layoutPlanBadgeAfterTitle(uint8_t provider) {
   lv_obj_set_pos(providerPlanLabels[provider], titleX + titleW + 14, badgeY);
 }
 
-static void applySecondaryPanelChrome(const UsageSnapshot &snapshot) {
-  bool claude = rotateCodexClaude ? showClaudePanel : (snapshot.provider == "Claude");
-  if (providerTitleLabels[1]) lv_label_set_text(providerTitleLabels[1], claude ? "CLAUDE" : "CODEX");
-  if (providerIcons[1]) {
-    lv_img_set_src(providerIcons[1], &codexProviderIcon);
-    if (claude) {
-      lv_obj_set_style_img_recolor(providerIcons[1], C(0xD97757), 0);
-      lv_obj_set_style_img_recolor_opa(providerIcons[1], LV_OPA_COVER, 0);
-    } else {
-      lv_obj_set_style_img_recolor_opa(providerIcons[1], LV_OPA_TRANSP, 0);
-    }
-  }
+static void applyProviderPlanBadge(uint8_t provider, const UsageSnapshot &snapshot) {
+  if (provider >= PROVIDER_COUNT || !providerPlanLabels[provider]) return;
   String plan = formatPlanBadge(snapshot.plan);
-  if (providerPlanLabels[1]) {
-    lv_label_set_text(providerPlanLabels[1], plan.c_str());
-    if (plan.length()) lv_obj_clear_flag(providerPlanLabels[1], LV_OBJ_FLAG_HIDDEN);
-    else lv_obj_add_flag(providerPlanLabels[1], LV_OBJ_FLAG_HIDDEN);
-    layoutPlanBadgeAfterTitle(1);
-  }
-}
-
-static void applySecondaryUsageRows(const UsageSnapshot &snapshot) {
-  rowData[3] = snapshot.primary;
-  rowData[4] = snapshot.secondary;
-  rowStatus[3] = snapshot.status;
-  rowStatus[4] = snapshot.status;
-  applySecondaryPanelChrome(snapshot);
-  updateProviderStatus(1, snapshot);
+  lv_label_set_text(providerPlanLabels[provider], plan.c_str());
+  if (plan.length()) lv_obj_clear_flag(providerPlanLabels[provider], LV_OBJ_FLAG_HIDDEN);
+  else lv_obj_add_flag(providerPlanLabels[provider], LV_OBJ_FLAG_HIDDEN);
+  layoutPlanBadgeAfterTitle(provider);
 }
 
 static void updateProviderStatuses() {
   updateProviderStatus(0, latestCursor);
-  updateProviderStatus(1, activeSecondarySnapshot());
+  updateProviderStatus(1, latestCodex);
+  updateProviderStatus(2, latestClaude);
 }
 
 static lv_obj_t *label(lv_obj_t *parent, const char *text, const lv_font_t *font, lv_color_t color) {
@@ -428,7 +406,7 @@ static void renderMetric(uint8_t index) {
   const UsageWindow &window = rowData[index];
   float used = window.usedPercent;
   float shown = used < 0 ? -1 : availableView ? 100.0f - used : used;
-  if (index >= 3 && used >= 98.5f) shown = availableView ? 0 : 100;
+  if ((index == 3 || index == 5) && used >= 98.5f) shown = availableView ? 0 : 100;
   UsageLevel level = usageLevel(window);
   uint32_t colorValue = usageColorValue(level);
   lv_color_t color = C(colorValue);
@@ -438,7 +416,7 @@ static void renderMetric(uint8_t index) {
     float amount = availableView && window.limitAmount >= 0
       ? max(0.0f, window.limitAmount - window.usedAmount) : window.usedAmount;
     valueText = amount < 0 ? "--" : window.currencySymbol + String(amount, 2);
-  } else valueText = shown < 0 ? "--%" : String(shown, index >= 3 ? 0 : 1) + "%";
+  } else valueText = shown < 0 ? "--%" : String(shown, index >= 2 ? 0 : 1) + "%";
   lv_label_set_text(statusLabels[index], usageState(level)); lv_obj_set_style_text_color(statusLabels[index], color, 0);
   lv_label_set_text(values[index], valueText.c_str()); lv_obj_set_style_text_color(values[index], color, 0);
   if (columnDesign) {
@@ -479,7 +457,7 @@ static void renderMetric(uint8_t index) {
 
 static void renderPace(uint8_t provider) {
   if (!paceRows[provider]) return;
-  const RecentUsage30m &recent = provider == 0 ? latestCursor.recent30m : activeSecondarySnapshot().recent30m;
+  const RecentUsage30m &recent = provider == 0 ? latestCursor.recent30m : latestCodex.recent30m;
   String valueText, metaText;
   bool tokenChart = false;
   if (provider == 0) {
@@ -517,8 +495,7 @@ static void renderPace(uint8_t provider) {
 static void renderAll() {
   if (activeScreen != DisplayScreen::Usage || !modeLabel) return;
   lv_label_set_text(modeLabel, availableView ? "REMAINING" : "USED");
-  for (uint8_t i = 0; i < 5; ++i) renderMetric(i);
-  renderPace(0); renderPace(1);
+  for (uint8_t i = 0; i < METRIC_COUNT; ++i) if (rows[i]) renderMetric(i);
   lv_obj_invalidate(lv_scr_act()); lv_refr_now(nullptr);
 }
 
@@ -660,17 +637,19 @@ static void makeUsageRow(lv_obj_t *parent, uint8_t index, int x, int y, int widt
   lv_obj_set_size(row, width, rowHeight); lv_obj_set_pos(row, x, y);
   lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0); lv_obj_set_style_border_width(row, 0, 0);
   lv_obj_set_style_pad_all(row, 0, 0); lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+  const bool cursorRow = index < 2;
+  const bool claudeRow = index >= 4;
   if (matrixDesign) {
-    lv_obj_set_style_bg_color(row, C(index < 3 ? 0x0B1713 : 0x0D1420), 0);
+    lv_obj_set_style_bg_color(row, C(cursorRow ? 0x0B1713 : claudeRow ? 0x140C0A : 0x0D1420), 0);
     lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(row, 1, 0);
-    lv_obj_set_style_border_color(row, C(index < 3 ? 0x244D3F : 0x2C405A), 0);
+    lv_obj_set_style_border_color(row, C(cursorRow ? 0x244D3F : claudeRow ? 0x8A4E3A : 0x2C405A), 0);
     lv_obj_set_style_radius(row, 10, 0);
   } else if (telemetryDesign) {
-    lv_obj_set_style_bg_color(row, C(index < 3 ? 0x0B2119 : 0x0D1725), 0);
+    lv_obj_set_style_bg_color(row, C(cursorRow ? 0x0B2119 : claudeRow ? 0x1A100C : 0x0D1725), 0);
     lv_obj_set_style_bg_opa(row, LV_OPA_40, 0);
     lv_obj_set_style_border_width(row, 1, 0);
-    lv_obj_set_style_border_color(row, C(index < 3 ? 0x1F5B46 : 0x284563), 0);
+    lv_obj_set_style_border_color(row, C(cursorRow ? 0x1F5B46 : claudeRow ? 0x8A4E3A : 0x284563), 0);
     lv_obj_set_style_radius(row, 8, 0);
   }
   rows[index] = row;
@@ -791,6 +770,12 @@ static void makeColumnPace(lv_obj_t *parent, uint8_t provider, int x, int y, int
   }
 }
 
+static uint32_t providerAccent(uint8_t provider) {
+  if (provider == 0) return 0x35D078;
+  if (provider == 1) return 0x7198C7;
+  return 0xD97757;
+}
+
 static lv_obj_t *makeProviderPanel(const char *title, uint8_t provider, int y, int height, bool flat, int &innerX, int &innerWidth) {
   int panelX = telemetryDesign ? 8 : flat ? 4 : 8;
   int panelWidth = telemetryDesign ? 464 : flat ? 472 : 464;
@@ -798,10 +783,12 @@ static lv_obj_t *makeProviderPanel(const char *title, uint8_t provider, int y, i
   lv_obj_t *panel = lv_obj_create(lv_scr_act()); lv_obj_set_size(panel, panelWidth, height); lv_obj_set_pos(panel, panelX, y);
   lv_obj_set_style_pad_all(panel, 0, 0); lv_obj_clear_flag(panel, LV_OBJ_FLAG_SCROLLABLE); lv_obj_clear_flag(panel, LV_OBJ_FLAG_CLICKABLE);
   if (telemetryDesign) {
-    lv_obj_set_style_bg_color(panel, C(provider == 0 ? 0x06120E : 0x070D16), 0);
+    uint32_t bg = provider == 0 ? 0x06120E : provider == 1 ? 0x070D16 : 0x140C0A;
+    uint32_t border = provider == 0 ? 0x28765A : provider == 1 ? 0x355D86 : 0x8A4E3A;
+    lv_obj_set_style_bg_color(panel, C(bg), 0);
     lv_obj_set_style_bg_opa(panel, LV_OPA_80, 0);
     lv_obj_set_style_border_width(panel, 1, 0);
-    lv_obj_set_style_border_color(panel, C(provider == 0 ? 0x28765A : 0x355D86), 0);
+    lv_obj_set_style_border_color(panel, C(border), 0);
     lv_obj_set_style_radius(panel, 12, 0);
   } else if (flat) { lv_obj_set_style_bg_opa(panel, LV_OPA_TRANSP, 0); lv_obj_set_style_border_width(panel, 0, 0); }
   else panelStyle(panel);
@@ -814,18 +801,21 @@ static lv_obj_t *makeProviderPanel(const char *title, uint8_t provider, int y, i
   if (provider == 0) {
     lv_obj_set_style_img_recolor(providerIcons[provider], C(0xFFFFFF), 0);
     lv_obj_set_style_img_recolor_opa(providerIcons[provider], 180, 0);
+  } else if (provider == 2) {
+    lv_obj_set_style_img_recolor(providerIcons[provider], C(0xD97757), 0);
+    lv_obj_set_style_img_recolor_opa(providerIcons[provider], LV_OPA_COVER, 0);
   }
   providerTitleLabels[provider] = label(panel, title, &lv_font_montserrat_20, C(0xF5F7FA));
   lv_obj_set_pos(providerTitleLabels[provider], innerX + 25, 2);
   providerPlanLabels[provider] = label(panel, "", &lv_font_montserrat_12, C(0xC8F5E6));
-  lv_obj_set_pos(providerPlanLabels[provider], innerX + 25 + (provider == 0 ? 98 : 84), 3);
-  lv_obj_set_style_bg_color(providerPlanLabels[provider], C(0x1A2E28), 0); lv_obj_set_style_bg_opa(providerPlanLabels[provider], LV_OPA_COVER, 0);
+  lv_obj_set_pos(providerPlanLabels[provider], innerX + 25 + (provider == 0 ? 98 : provider == 1 ? 84 : 96), 3);
+  lv_obj_set_style_bg_color(providerPlanLabels[provider], C(provider == 2 ? 0x2E1C16 : 0x1A2E28), 0); lv_obj_set_style_bg_opa(providerPlanLabels[provider], LV_OPA_COVER, 0);
   lv_obj_set_style_pad_left(providerPlanLabels[provider], 8, 0); lv_obj_set_style_pad_right(providerPlanLabels[provider], 8, 0);
   lv_obj_set_style_pad_top(providerPlanLabels[provider], 3, 0); lv_obj_set_style_pad_bottom(providerPlanLabels[provider], 3, 0);
   lv_obj_set_style_radius(providerPlanLabels[provider], 10, 0); lv_obj_add_flag(providerPlanLabels[provider], LV_OBJ_FLAG_HIDDEN);
   providerStatusLabels[provider] = label(panel, "WAITING", &lv_font_montserrat_12, C(0x8B939E)); lv_obj_align(providerStatusLabels[provider], LV_ALIGN_TOP_RIGHT, -innerX, 6);
   lv_obj_t *divider = lv_obj_create(panel); lv_obj_set_size(divider, innerWidth, telemetryDesign ? 2 : 1); lv_obj_set_pos(divider, innerX, 28);
-  lv_obj_set_style_bg_color(divider, C(telemetryDesign ? (provider == 0 ? 0x35D078 : 0x7198C7) : 0x2E3640), 0); lv_obj_set_style_bg_opa(divider, telemetryDesign ? LV_OPA_70 : LV_OPA_COVER, 0); lv_obj_set_style_border_width(divider, 0, 0); lv_obj_set_style_pad_all(divider, 0, 0);
+  lv_obj_set_style_bg_color(divider, C(telemetryDesign ? providerAccent(provider) : 0x2E3640), 0); lv_obj_set_style_bg_opa(divider, telemetryDesign ? LV_OPA_70 : LV_OPA_COVER, 0); lv_obj_set_style_border_width(divider, 0, 0); lv_obj_set_style_pad_all(divider, 0, 0);
   lv_obj_clear_flag(divider, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
   return panel;
 }
@@ -933,127 +923,33 @@ void displayBegin(const AppConfig &config) {
   networkLabel = label(lv_scr_act(), "STARTING", &lv_font_montserrat_12, C(0xF2A93B)); lv_obj_align(networkLabel, LV_ALIGN_TOP_RIGHT, -16, 11);
 
   bool flat = config.displayStyle == 1;
-  bool visible[5] = {config.showCursorModels, config.showCursorOther, config.showCursorOnDemand, config.showCodexFiveHour, config.showCodexWeekly};
-  uint8_t cursorCount = visible[0] + visible[1] + visible[2];
-  uint8_t codexCount = visible[3] + visible[4];
-  bool cursorPaceVisible = config.showCursorThirtyMinute;
-  bool codexPaceVisible = config.showCodexThirtyMinute;
-  uint8_t cursorUnits = cursorCount + (cursorPaceVisible ? 1 : 0);
-  uint8_t codexUnits = codexCount + (codexPaceVisible ? 1 : 0);
-  if (columnDesign) {
-    constexpr int columnTop = 34, columnHeight = 444, columnGap = 4, columnWidth = 238, columnHeader = 48, paceHeight = 68;
-    int columnInnerX, columnInnerWidth;
-    lv_obj_t *cursorPanel = makeColumnPanel("CURSOR", 0, 0, columnTop, columnWidth, columnHeight, columnInnerX, columnInnerWidth);
-    int cursorMetricHeight = columnHeight - columnHeader - (cursorPaceVisible ? paceHeight : 0);
-    if (cursorCount) {
-      int metricWidth = columnInnerWidth / cursorCount;
-      uint8_t made = 0;
-      for (uint8_t i = 0; i < 3; ++i) if (visible[i]) {
-        int width = made + 1 == cursorCount ? columnInnerWidth - made * metricWidth : metricWidth;
-        makeColumnMetric(cursorPanel, i, columnInnerX + made * metricWidth, columnHeader, width, cursorMetricHeight);
-        made++;
-      }
-    }
-    if (cursorPaceVisible) makeColumnPace(cursorPanel, 0, columnInnerX, columnHeight - paceHeight, columnInnerWidth, paceHeight);
-    lv_obj_t *codexPanel = makeColumnPanel("CODEX", 1, columnWidth + columnGap, columnTop, columnWidth, columnHeight, columnInnerX, columnInnerWidth);
-    int codexMetricHeight = columnHeight - columnHeader - (codexPaceVisible ? paceHeight : 0);
-    if (codexCount) {
-      int metricWidth = columnInnerWidth / codexCount;
-      uint8_t made = 0;
-      for (uint8_t i = 3; i < 5; ++i) if (visible[i]) {
-        int width = made + 1 == codexCount ? columnInnerWidth - made * metricWidth : metricWidth;
-        makeColumnMetric(codexPanel, i, columnInnerX + made * metricWidth, columnHeader, width, codexMetricHeight);
-        made++;
-      }
-    }
-    if (codexPaceVisible) makeColumnPace(codexPanel, 1, columnInnerX, columnHeight - paceHeight, columnInnerWidth, paceHeight);
-    Serial.printf("[display] Vertical layout: Cursor metrics=%u, Codex metrics=%u\n", cursorCount, codexCount);
-    usageScreen = lv_scr_act();
-    buildPrintScreen(backgroundColorValue);
-    renderAll();
-    return;
-  }
-  if (matrixDesign) {
-    constexpr int matrixTop = 34, matrixHeight = 444, matrixGap = 6, matrixHeader = 50;
-    bool twoColumns = cursorUnits && codexUnits;
-    int panelWidth = twoColumns ? 231 : 468;
-    int cursorX = 6, codexX = twoColumns ? cursorX + panelWidth + matrixGap : 6;
-    int matrixInnerX, matrixInnerWidth;
-    if (cursorUnits) {
-      lv_obj_t *cursorPanel = makeMatrixPanel("CURSOR", 0, cursorX, matrixTop, panelWidth, matrixHeight, matrixInnerX, matrixInnerWidth);
-      int availableHeight = matrixHeight - matrixHeader;
-      int matrixUnit = availableHeight / cursorUnits;
-      int matrixExtra = availableHeight - matrixUnit * cursorUnits;
-      int rowY = matrixHeader;
-      uint8_t made = 0;
-      for (uint8_t i = 0; i < 3; ++i) if (visible[i]) {
-        made++;
-        int height = matrixUnit + (!cursorPaceVisible && made == cursorCount ? matrixExtra : 0);
-        makeUsageRow(cursorPanel, i, matrixInnerX, rowY, matrixInnerWidth, height); rowY += height;
-      }
-      if (cursorPaceVisible) makePaceRow(cursorPanel, 0, matrixInnerX, rowY, matrixInnerWidth, matrixUnit + matrixExtra);
-    }
-    if (codexUnits) {
-      lv_obj_t *codexPanel = makeMatrixPanel("CODEX", 1, codexX, matrixTop, panelWidth, matrixHeight, matrixInnerX, matrixInnerWidth);
-      int availableHeight = matrixHeight - matrixHeader;
-      int matrixUnit = availableHeight / codexUnits;
-      int matrixExtra = availableHeight - matrixUnit * codexUnits;
-      int rowY = matrixHeader;
-      uint8_t made = 0;
-      for (uint8_t i = 3; i < 5; ++i) if (visible[i]) {
-        made++;
-        int height = matrixUnit + (!codexPaceVisible && made == codexCount ? matrixExtra : 0);
-        makeUsageRow(codexPanel, i, matrixInnerX, rowY, matrixInnerWidth, height); rowY += height;
-      }
-      if (codexPaceVisible) makePaceRow(codexPanel, 1, matrixInnerX, rowY, matrixInnerWidth, matrixUnit + matrixExtra);
-    }
-    Serial.printf("[display] Matrix layout: Cursor units=%u, Codex units=%u, columns=%u\n", cursorUnits, codexUnits, twoColumns ? 2 : 1);
-    usageScreen = lv_scr_act();
-    buildPrintScreen(backgroundColorValue);
-    renderAll();
-    return;
-  }
-  uint8_t panelCount = (cursorUnits ? 1 : 0) + (codexUnits ? 1 : 0);
-  uint8_t totalUnits = cursorUnits + codexUnits;
-  constexpr int panelHeader = 32, panelGap = 4, dashboardTop = 34, dashboardBottom = 478;
+  // Single screen: Cursor (models/other) + Codex + Claude. No On Demand, no 30-min rows, no rotation.
+  columnDesign = false;
+  matrixDesign = false;
+  constexpr int panelHeader = 28, panelGap = 2, dashboardTop = 34, dashboardBottom = 478;
   constexpr int dashboardHeight = dashboardBottom - dashboardTop;
-  int contentHeight = dashboardHeight - panelHeader * panelCount - panelGap * (panelCount ? panelCount - 1 : 0);
-  int unitHeight = totalUnits ? max(46, contentHeight / totalUnits) : 46;
-  int remainder = totalUnits ? contentHeight - unitHeight * totalUnits : 0;
-  int cursorHeight = cursorUnits ? panelHeader + cursorUnits * unitHeight : 0;
-  int codexHeight = codexUnits ? panelHeader + codexUnits * unitHeight : 0;
-  if (remainder > 0) {
-    if (codexUnits) codexHeight += remainder;
-    else cursorHeight += remainder;
-  }
+  constexpr uint8_t panelCount = PROVIDER_COUNT;
+  constexpr uint8_t rowsPerProvider = 2;
+  constexpr uint8_t totalUnits = panelCount * rowsPerProvider;
+  int contentHeight = dashboardHeight - panelHeader * panelCount - panelGap * (panelCount - 1);
+  int unitHeight = max(42, contentHeight / totalUnits);
+  int remainder = contentHeight - unitHeight * totalUnits;
+  int panelHeight = panelHeader + rowsPerProvider * unitHeight;
   int y = dashboardTop, innerX, innerWidth;
-
-  if (cursorUnits) {
-    lv_obj_t *cursorPanel = makeProviderPanel("CURSOR", 0, y, cursorHeight, flat, innerX, innerWidth);
+  const char *titles[PROVIDER_COUNT] = {"CURSOR", "CODEX", "CLAUDE"};
+  for (uint8_t p = 0; p < PROVIDER_COUNT; ++p) {
+    int height = panelHeight + (p == PROVIDER_COUNT - 1 ? remainder : 0);
+    lv_obj_t *panel = makeProviderPanel(titles[p], p, y, height, flat, innerX, innerWidth);
     int rowY = panelHeader;
-    uint8_t made = 0;
-    int cursorExtra = !codexUnits ? max(0, remainder) : 0;
-    for (uint8_t i = 0; i < 3; ++i) if (visible[i]) {
-      made++;
-      int height = unitHeight + (!cursorPaceVisible && made == cursorCount ? cursorExtra : 0);
-      makeUsageRow(cursorPanel, i, innerX, rowY, innerWidth, height); rowY += height;
+    for (uint8_t r = 0; r < rowsPerProvider; ++r) {
+      uint8_t index = p * rowsPerProvider + r;
+      int rowH = unitHeight + (p == PROVIDER_COUNT - 1 && r == rowsPerProvider - 1 ? remainder : 0);
+      makeUsageRow(panel, index, innerX, rowY, innerWidth, rowH);
+      rowY += rowH;
     }
-    if (cursorPaceVisible) makePaceRow(cursorPanel, 0, innerX, rowY, innerWidth, unitHeight + cursorExtra);
-    y += cursorHeight + 4;
+    y += height + panelGap;
   }
-  if (codexUnits) {
-    lv_obj_t *codexPanel = makeProviderPanel("CODEX", 1, y, codexHeight, flat, innerX, innerWidth);
-    int rowY = panelHeader;
-    uint8_t made = 0;
-    for (uint8_t i = 3; i < 5; ++i) if (visible[i]) {
-      made++;
-      int height = unitHeight + (!codexPaceVisible && made == codexCount ? max(0, remainder) : 0);
-      makeUsageRow(codexPanel, i, innerX, rowY, innerWidth, height); rowY += height;
-    }
-    if (codexPaceVisible) makePaceRow(codexPanel, 1, innerX, rowY, innerWidth, unitHeight + max(0, remainder));
-  }
-  Serial.printf("[display] Layout: Cursor units=%u, Codex units=%u, row=%dpx, bottom=%d\n",
-                cursorUnits, codexUnits, unitHeight, y + codexHeight);
+  Serial.printf("[display] Layout: Cursor+Codex+Claude, row=%dpx\n", unitHeight);
   usageScreen = lv_scr_act();
   buildPrintScreen(backgroundColorValue);
   renderAll();
@@ -1076,12 +972,6 @@ void displayLoop() {
     touchPendingToggle = false;
     touchToggleEvents++; touchLastEventMs = millis(); touchLastEvent = "view toggled";
     toggleView();
-  }
-  if (rotateCodexClaude && activeScreen == DisplayScreen::Usage && millis() - lastSecondaryRotateMs >= 5000) {
-    lastSecondaryRotateMs = millis();
-    showClaudePanel = !showClaudePanel;
-    applySecondaryUsageRows(activeSecondarySnapshot());
-    renderAll();
   }
   if (millis() - lastStatusRefreshMs >= 1000) {
     lastStatusRefreshMs = millis();
@@ -1351,25 +1241,24 @@ const uint16_t *displayGetFramebuffer() {
 
 void displayUpdate(const UsageSnapshot &codex, const UsageSnapshot &cursor, const UsageSnapshot &claude,
                    bool rotateSecondary, uint8_t warningPercent, uint8_t criticalPercent, uint16_t refreshMinutes) {
+  (void)rotateSecondary;
   latestCodex = codex; latestCursor = cursor; latestClaude = claude;
-  rotateCodexClaude = rotateSecondary;
-  if (!rotateCodexClaude) showClaudePanel = claude.provider == "Claude" && (claude.ok || (!codex.ok && claude.status != "disabled"));
   warningLevel = warningPercent; criticalLevel = criticalPercent;
   staleAfterSeconds = max((uint32_t)120, (uint32_t)refreshMinutes * 60 + 90);
-  rowData[0] = cursor.primary; rowData[1] = cursor.secondary; rowData[2] = cursor.tertiary;
-  for (uint8_t i = 0; i < 3; ++i) rowStatus[i] = cursor.status;
-  const UsageSnapshot &secondary = activeSecondarySnapshot();
-  applySecondaryUsageRows(secondary);
-  updateProviderStatus(0, latestCursor);
-  String cursorPlan = formatPlanBadge(cursor.plan);
-  if (providerPlanLabels[0]) {
-    lv_label_set_text(providerPlanLabels[0], cursorPlan.c_str());
-    if (cursorPlan.length()) lv_obj_clear_flag(providerPlanLabels[0], LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(providerPlanLabels[0], LV_OBJ_FLAG_HIDDEN);
-    layoutPlanBadgeAfterTitle(0);
-  }
+  rowData[0] = cursor.primary; rowData[1] = cursor.secondary;
+  rowStatus[0] = cursor.status; rowStatus[1] = cursor.status;
+  rowData[2] = codex.primary; rowData[3] = codex.secondary;
+  rowStatus[2] = codex.status; rowStatus[3] = codex.status;
+  rowData[4] = claude.primary; rowData[5] = claude.secondary;
+  rowStatus[4] = claude.status; rowStatus[5] = claude.status;
+  applyProviderPlanBadge(0, cursor);
+  applyProviderPlanBadge(1, codex);
+  applyProviderPlanBadge(2, claude);
+  updateProviderStatuses();
   renderAll();
-  Serial.printf("[display] view=%s, Cursor %.1f / %.1f / %.1f, secondary=%s weekly %.1f, rotate=%u\n",
-                availableView ? "remaining" : "used", cursor.primary.usedPercent, cursor.secondary.usedPercent,
-                cursor.tertiary.usedPercent, secondary.provider.c_str(), secondary.secondary.usedPercent,
-                rotateCodexClaude ? 1 : 0);
+  Serial.printf("[display] view=%s, Cursor %.1f/%.1f, Codex %.1f/%.1f, Claude %.1f/%.1f\n",
+                availableView ? "remaining" : "used",
+                cursor.primary.usedPercent, cursor.secondary.usedPercent,
+                codex.primary.usedPercent, codex.secondary.usedPercent,
+                claude.primary.usedPercent, claude.secondary.usedPercent);
 }
