@@ -19,7 +19,9 @@
 
 // HTTPS + ArduinoJson need more than the default 8 KB loop stack; overflows
 // were rebooting the panel every refresh cycle (~2 minutes).
-size_t getArduinoLoopTaskStackSize() { return 24576; }
+// HTTPS + LVGL + MQTT on one task need headroom; 24 KB still panic'd when
+// displayLoop ran re-entrantly from the TLS pump.
+size_t getArduinoLoopTaskStackSize() { return 32768; }
 
 static AppConfig config; static CodexProvider codex; static CursorProvider cursor; static ClaudeProvider claude; static BambuClient bambu; static ShellyClient shelly;
 static UsageSnapshot cs,us,ls; static uint32_t lastPrintUiMs=0; static bool usageRefreshRequested=false;
@@ -406,12 +408,12 @@ static HaDeviceMeta buildDeviceMeta() {
 
 void setup(){
   Serial.begin(115200);delay(300);Serial.println("\n[boot] ESP Usage starting");
-  loopWatchBegin(45);
+  loopWatchBegin(60);
+  // Never call displayLoop/LVGL from the TLS pump — that nested on the same
+  // task stack and panic-rebooted (reset_reason=panic) leaving NO DATA.
   loopWatchSetPump([]() {
-    if (servicesReady) {
-      displayLoop();
-      webLoop();
-    }
+    yield();
+    if (servicesReady) webLoop();
     yield();
   });
   loopWatchTick("setup");
