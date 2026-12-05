@@ -713,6 +713,10 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
    d["print_stage"]=hasPrintSnapshot?latestPrint.stage:"";
    d["nozzle_c"]=hasPrintSnapshot?latestPrint.nozzleTemp:-1;
    d["bed_c"]=hasPrintSnapshot?latestPrint.bedTemp:-1;
+   d["printer_wifi"]=hasPrintSnapshot?latestPrint.wifiSignal:"";
+   d["printer_rssi"]=hasPrintSnapshot&&latestPrint.wifiSignalValid?latestPrint.wifiRssi:0;
+   d["printer_link"]=hasPrintSnapshot?latestPrint.linkQuality:"";
+   d["esp_rssi"]=WiFi.RSSI();
    d["print_age_ms"]=hasPrintSnapshot&&latestPrint.lastMessageMs?millis()-latestPrint.lastMessageMs:0;
    String s; serializeJson(d,s); server.sendHeader("Cache-Control","no-store"); server.send(200,"application/json",s);
  });
