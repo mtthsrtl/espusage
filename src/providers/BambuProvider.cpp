@@ -433,14 +433,27 @@ bool BambuClient::ensureCloudAuth(bool forceLogin) {
 
 void BambuClient::connect() {
   if (!configured || WiFi.status() != WL_CONNECTED) return;
+  // Weak WiFi + blocking TLS MQTT was freezing the whole UI ("NO DATA" + hung screen).
+  if (WiFi.RSSI() != 0 && WiFi.RSSI() < -85) {
+    latest.status = "wifi too weak for mqtt";
+    return;
+  }
   uint32_t now = millis();
-  if (lastConnectAttemptMs && now - lastConnectAttemptMs < 8000) return;
+  uint32_t backoff = connectBackoffMs ? connectBackoffMs : 5000UL;
+  if (lastConnectAttemptMs && now - lastConnectAttemptMs < backoff) return;
   lastConnectAttemptMs = now;
 
-  if (config.mode == 1 && !ensureCloudAuth(false)) {
-    latest.connected = false;
-    latest.ok = false;
-    return;
+  // Fast path: token/user/serial already cached — never block on cloud HTTP here.
+  if (config.mode == 1) {
+    if (!config.cloudToken.length() || !config.userId.length() || !config.serial.length()) {
+      loopWatchTick("bambu-auth");
+      if (!ensureCloudAuth(false)) {
+        latest.connected = false;
+        latest.ok = false;
+        connectBackoffMs = min(connectBackoffMs ? connectBackoffMs * 2 : 10000UL, 120000UL);
+        return;
+      }
+    }
   }
   if (!config.serial.length()) {
     latest.status = "printer serial missing";
@@ -453,7 +466,8 @@ void BambuClient::connect() {
   mqttClient.setCallback(mqttCallback);
   mqttClient.setBufferSize(32768);
   mqttClient.setKeepAlive(30);
-  mqttClient.setSocketTimeout(10);
+  // Keep short: PubSubClient connect is synchronous and starves LVGL/web.
+  mqttClient.setSocketTimeout(3);
 
   const char *host = config.mode == 1
                          ? (config.region == 1 ? "cn.mqtt.bambulab.com" : "us.mqtt.bambulab.com")
@@ -468,14 +482,20 @@ void BambuClient::connect() {
   Serial.printf("[bambu][mqtt] Connecting to %s as %s (mode=%s)\n", host, username.c_str(),
                 config.mode == 1 ? "cloud" : "local");
 
+  loopWatchTick("bambu-mqtt");
   loopWatchPump();
-  if (!mqttClient.connect(clientId.c_str(), username.c_str(), password.c_str())) {
+  bool connectedOk = mqttClient.connect(clientId.c_str(), username.c_str(), password.c_str());
+  loopWatchPump();
+  if (!connectedOk) {
     latest.connected = false;
     latest.ok = false;
     int state = mqttClient.state();
     if (mqttFailStreak < 255) mqttFailStreak++;
+    uint8_t shift = mqttFailStreak > 4 ? 4 : mqttFailStreak;
+    connectBackoffMs = min(5000UL * (1UL << shift), 120000UL);
     latest.status = "mqtt connect failed: " + String(state);
-    Serial.printf("[bambu][mqtt] Connect failed, state=%d streak=%u\n", state, mqttFailStreak);
+    Serial.printf("[bambu][mqtt] Connect failed, state=%d streak=%u backoff=%us\n",
+                  state, mqttFailStreak, (unsigned)(connectBackoffMs / 1000UL));
     // Never wipe a working PC-pushed cloud token. ESP password login is often
     // blocked (Cloudflare/TLS) and previously left the device stuck in
     // "cloud login network error" until the screen was toggled.
@@ -508,6 +528,7 @@ void BambuClient::connect() {
     return;
   }
   mqttFailStreak = 0;
+  connectBackoffMs = 5000;
   latest.connected = true;
   latest.needsVerifyCode = false;
   latest.status = "waiting for status";

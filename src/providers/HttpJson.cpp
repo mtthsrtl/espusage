@@ -95,8 +95,9 @@ static bool request(const String &method, const String &url, const ProviderConfi
     secureClient->setInsecure();
     const bool claudeHost = strcmp(label, "claude") == 0;
     // Claude OAuth is slower; keep Cursor/Codex fail-fast to avoid panel stalls.
-    secureClient->setHandshakeTimeout(claudeHost ? 18 : 12);
-    secureClient->setTimeout(claudeHost ? 18 : 12);
+    // Keep TLS short — long hangs freeze the panel and starve usage updates.
+    secureClient->setHandshakeTimeout(claudeHost ? 10 : 8);
+    secureClient->setTimeout(claudeHost ? 10 : 8);
     HTTPClient http;
     if (!http.begin(*secureClient, url)) {
       error = "connection setup failed";
@@ -104,8 +105,8 @@ static bool request(const String &method, const String &url, const ProviderConfi
       delete secureClient;
       return false;
     }
-    http.setConnectTimeout(claudeHost ? 8000 : 5000);
-    http.setTimeout(claudeHost ? 20000 : 12000);
+    http.setConnectTimeout(claudeHost ? 5000 : 4000);
+    http.setTimeout(claudeHost ? 10000 : 8000);
     http.setReuse(false);
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
     const bool claudeOauth = url.indexOf("api.anthropic.com/api/oauth/") >= 0;

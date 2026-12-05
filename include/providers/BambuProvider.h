@@ -68,6 +68,7 @@ class BambuClient {
   bool configured = false;
   bool authDirty = false;
   uint32_t lastConnectAttemptMs = 0;
+  uint32_t connectBackoffMs = 5000;
   uint32_t lastPushAllMs = 0;
   uint32_t lastReportMs = 0;
   uint32_t lastCloudLoginAttemptMs = 0;

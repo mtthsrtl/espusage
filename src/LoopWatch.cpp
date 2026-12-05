@@ -15,8 +15,9 @@ void loopWatchBegin(uint32_t wdtSeconds) {
   lastTickMs = millis();
   phaseSinceMs = lastTickMs;
   strncpy(phase, "boot", sizeof(phase) - 1);
-  if (wdtSeconds < 30) wdtSeconds = 30;
+  if (wdtSeconds < 20) wdtSeconds = 20;
   // Panic-reboot if the Arduino loop task stops feeding the watchdog.
+  // Re-init is safe if Arduino already installed a longer loop WDT.
   esp_task_wdt_init(wdtSeconds, true);
   esp_task_wdt_add(NULL);
   wdtEnabled = true;

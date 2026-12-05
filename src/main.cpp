@@ -406,7 +406,7 @@ static HaDeviceMeta buildDeviceMeta() {
 
 void setup(){
   Serial.begin(115200);delay(300);Serial.println("\n[boot] ESP Usage starting");
-  loopWatchBegin(90);
+  loopWatchBegin(45);
   loopWatchSetPump([]() {
     if (servicesReady) {
       displayLoop();
@@ -448,38 +448,11 @@ void loop(){
   loopWatchTick("idle");
   displayLoop(); webLoop(); updateDisplayPower(); updateAutomaticReboot();
   haMqttLoop();
-  // Prefer Bambu MQTT servicing; Shelly HTTPS can block and drop print progress frames.
-  loopWatchTick("bambu");
-  bambu.loop();
-  bambu.loop();
-  loopWatchTick("shelly");
-  shelly.loop(config.verifyTls);
-  loopWatchTick("bambu");
-  bambu.loop();
-  bambu.loop();
-  {
-    static uint32_t lastShellyUiMs = 0;
-    ShellyStatus ams = shelly.snapshot();
-    if (!lastShellyUiMs || millis() - lastShellyUiMs >= 1000UL) {
-      lastShellyUiMs = millis();
-      webUpdateShelly(ams);
-    }
-  }
-  if(bambu.isActive()&&millis()-lastPrintUiMs>=500){
-    lastPrintUiMs=millis();
-    if(bambu.takeAuthDirty()){
-      config.bambu=bambu.currentConfig();
-      if(saveConfig(config)) Serial.println("[bambu][nvs] Cached cloud token/user/serial");
-    }
-    BambuStatus status=bambu.snapshot();
-    ShellyStatus ams=shelly.snapshot();
-    status.amsOk=ams.ok; status.amsHumidity=ams.humidity; status.amsTemperatureC=ams.temperatureC; status.amsStatus=ams.status;
-    displayUpdatePrint(status);
-    webUpdatePrint(status);
-  }
 
   // Stagger provider HTTPS: at most one provider per loop tick so the screen
   // cannot freeze for a full Cursor+Codex+Claude chain (previously 30–60s).
+  // Run usage BEFORE blocking Bambu MQTT connect attempts so the panel is not stuck on NO DATA.
+  bool didUsageFetch = false;
   if (usageRefreshRequested) {
     forcedUsageMask = 0x7;
     usageRefreshRequested = false;
@@ -514,6 +487,7 @@ void loop(){
           forcedUsageMask &= ~0x1;
           usageFetchRoundRobin = 1;
           afterProvider();
+          didUsageFetch = true;
           break;
         }
         if (provider == 1 && dueCodex) {
@@ -534,6 +508,7 @@ void loop(){
           forcedUsageMask &= ~0x2;
           usageFetchRoundRobin = 2;
           afterProvider();
+          didUsageFetch = true;
           break;
         }
         if (provider == 2 && dueClaude) {
@@ -566,11 +541,54 @@ void loop(){
           forcedUsageMask &= ~0x4;
           usageFetchRoundRobin = 0;
           afterProvider();
+          didUsageFetch = true;
           break;
         }
       }
     }
   }
+
+  // Keep printer MQTT warm, but skip heavy connect/Shelly work on the same tick
+  // as a usage HTTPS fetch to avoid stacked stalls.
+  if (!didUsageFetch) {
+    loopWatchTick("bambu");
+    bambu.loop();
+    bambu.loop();
+    loopWatchTick("shelly");
+    shelly.loop(config.verifyTls);
+    loopWatchTick("bambu");
+    bambu.loop();
+    bambu.loop();
+  } else {
+    loopWatchTick("bambu-light");
+    if (bambu.isActive()) {
+      for (uint8_t i = 0; i < 4; ++i) bambu.loop();
+    }
+  }
+  {
+    static uint32_t lastShellyUiMs = 0;
+    ShellyStatus ams = shelly.snapshot();
+    if (!lastShellyUiMs || millis() - lastShellyUiMs >= 1000UL) {
+      lastShellyUiMs = millis();
+      webUpdateShelly(ams);
+    }
+  }
+  if (bambu.isActive() && millis() - lastPrintUiMs >= 500) {
+    lastPrintUiMs = millis();
+    if (bambu.takeAuthDirty()) {
+      config.bambu = bambu.currentConfig();
+      if (saveConfig(config)) Serial.println("[bambu][nvs] Cached cloud token/user/serial");
+    }
+    BambuStatus status = bambu.snapshot();
+    ShellyStatus ams = shelly.snapshot();
+    status.amsOk = ams.ok;
+    status.amsHumidity = ams.humidity;
+    status.amsTemperatureC = ams.temperatureC;
+    status.amsStatus = ams.status;
+    displayUpdatePrint(status);
+    webUpdatePrint(status);
+  }
+
   loopWatchTick("idle");
   delay(5);
 }
