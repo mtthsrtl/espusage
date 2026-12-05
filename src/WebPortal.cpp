@@ -5,6 +5,7 @@
 #include "HaMqtt.h"
 #include "providers/ClaudeProvider.h"
 #include "providers/HttpJson.h"
+#include "LoopWatch.h"
 #include <WebServer.h>
 #include <Update.h>
 #include <WiFi.h>
@@ -524,6 +525,7 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
    d["token_api_configured"]=cfg&&cfg->tokenApiKey.length()>=12;
    d["sync_hint"]="powershell -File tools/sync-tokens.ps1";
    httpDiagFill(d["http"].to<JsonArray>());
+   loopWatchFill(d["loop"].to<JsonObject>());
    String advice;
    if(latestCodex.status.indexOf("401")>=0||latestCodex.status.indexOf("403")>=0)
      advice+="Codex token expired — run sync-tokens.ps1. ";
@@ -533,6 +535,10 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
      advice+="Claude transport timeout — retry after WiFi settles. ";
    if(latestCursor.status.indexOf("transport")>=0||latestCursor.status.indexOf("401")>=0)
      advice+="Cursor auth/transport issue — run sync-tokens.ps1. ";
+   uint32_t maxGap=d["loop"]["loop_max_gap_ms"]|0;
+   uint32_t stalls=d["loop"]["loop_stalls"]|0;
+   if(maxGap>=5000||stalls>0)
+     advice+="UI stalls detected (HTTPS blocking) — check loop_max_gap_ms/loop_phase. ";
    if(!advice.length()) advice="Providers look healthy or still loading.";
    d["advice"]=advice;
    String s; serializeJson(d,s);

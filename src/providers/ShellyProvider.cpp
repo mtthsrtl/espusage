@@ -1,5 +1,6 @@
 #include "providers/ShellyProvider.h"
 #include "providers/HttpJson.h"
+#include "LoopWatch.h"
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 #include <ArduinoJson.h>
@@ -147,7 +148,7 @@ bool ShellyClient::fetch(bool verifyTls) {
       return false;
     }
 
-    yield();
+    loopWatchPump();
     int code;
     if (strcmp(method, "GET") == 0) {
       code = http.GET();
@@ -157,7 +158,7 @@ bool ShellyClient::fetch(bool verifyTls) {
     }
     String payload = (code > 0) ? http.getString() : String();
     http.end();
-    yield();
+    loopWatchPump();
     httpDiagRecord("shelly", code, payload.length() ? payload.substring(0, 96) : String(code));
 
     if (code != 200) {

@@ -1,4 +1,5 @@
 #include "providers/BambuProvider.h"
+#include "LoopWatch.h"
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
@@ -232,9 +233,11 @@ bool BambuClient::cloudLogin() {
   body["apiError"] = "";
   String payload;
   serializeJson(body, payload);
+  loopWatchPump();
   int code = http.POST(payload);
   String response = http.getString();
   http.end();
+  loopWatchPump();
   Serial.printf("[bambu][cloud] login HTTP %d, bytes=%u\n", code, (unsigned)response.length());
   if (code <= 0) {
     // HTTPC_ERROR_* — often Cloudflare RST, DNS, or TLS handshake on ESP.
@@ -465,6 +468,7 @@ void BambuClient::connect() {
   Serial.printf("[bambu][mqtt] Connecting to %s as %s (mode=%s)\n", host, username.c_str(),
                 config.mode == 1 ? "cloud" : "local");
 
+  loopWatchPump();
   if (!mqttClient.connect(clientId.c_str(), username.c_str(), password.c_str())) {
     latest.connected = false;
     latest.ok = false;

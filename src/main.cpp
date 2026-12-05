@@ -15,14 +15,19 @@
 #include "providers/ClaudeProvider.h"
 #include "providers/BambuProvider.h"
 #include "providers/ShellyProvider.h"
+#include "LoopWatch.h"
 
 // HTTPS + ArduinoJson need more than the default 8 KB loop stack; overflows
 // were rebooting the panel every refresh cycle (~2 minutes).
 size_t getArduinoLoopTaskStackSize() { return 24576; }
 
 static AppConfig config; static CodexProvider codex; static CursorProvider cursor; static ClaudeProvider claude; static BambuClient bambu; static ShellyClient shelly;
-static UsageSnapshot cs,us,ls; static uint32_t lastFetch=0, lastPrintUiMs=0; static bool usageRefreshRequested=false;
+static UsageSnapshot cs,us,ls; static uint32_t lastPrintUiMs=0; static bool usageRefreshRequested=false;
 static bool cursorFetchInclude30m = true;
+static uint32_t lastCursorFetchMs = 0, lastCodexFetchMs = 0, lastClaudeFetchMs = 0;
+static uint8_t usageFetchRoundRobin = 0;
+static uint8_t forcedUsageMask = 0; // bit0 cursor, bit1 codex, bit2 claude
+static bool servicesReady = false;
 static esp_reset_reason_t bootResetReason = ESP_RST_UNKNOWN;
 
 static const char *resetReasonName(esp_reset_reason_t reason) {
@@ -401,6 +406,15 @@ static HaDeviceMeta buildDeviceMeta() {
 
 void setup(){
   Serial.begin(115200);delay(300);Serial.println("\n[boot] ESP Usage starting");
+  loopWatchBegin(90);
+  loopWatchSetPump([]() {
+    if (servicesReady) {
+      displayLoop();
+      webLoop();
+    }
+    yield();
+  });
+  loopWatchTick("setup");
   ensureCleanPeripheralBoot();
   loadConfig(config);
   if(config.claudePlan.length())ClaudeProvider::seedPlanCache(config.claudePlan);
@@ -427,15 +441,20 @@ void setup(){
   if(config.bambu.enabled) paintPrintFromCache();
   haMqttBegin(config);
   webBegin(config,!connected,requestUsageRefresh,handleViewChange,handleBambuSessionApplied,handleShellySessionApplied,handleShellyRefresh);
+  servicesReady = true;
   Serial.println("[boot] Web portal ready");
 }
 void loop(){
+  loopWatchTick("idle");
   displayLoop(); webLoop(); updateDisplayPower(); updateAutomaticReboot();
   haMqttLoop();
   // Prefer Bambu MQTT servicing; Shelly HTTPS can block and drop print progress frames.
+  loopWatchTick("bambu");
   bambu.loop();
   bambu.loop();
+  loopWatchTick("shelly");
   shelly.loop(config.verifyTls);
+  loopWatchTick("bambu");
   bambu.loop();
   bambu.loop();
   {
@@ -458,62 +477,100 @@ void loop(){
     displayUpdatePrint(status);
     webUpdatePrint(status);
   }
-  if(WiFi.status()==WL_CONNECTED&&(usageRefreshRequested||lastFetch==0||millis()-lastFetch>(uint32_t)config.refreshMinutes*60000UL)){
-    usageRefreshRequested=false; lastFetch=millis();
-    Serial.printf("[usage] Refreshing providers, heap=%u\n",(unsigned)ESP.getFreeHeap());
-    auto pumpLocalServices=[](){
-      for(uint8_t i=0;i<8;++i){displayLoop();webLoop();delay(2);}
-    };
-    // Cursor first while the TLS/socket pool is still cold — it is the most
-    // sensitive to connection-refused after a long Codex/Claude chain.
-    // Alternate 30m event pages to keep each refresh shorter and reboot-safe.
-    const bool want30m = cursorFetchInclude30m;
-    cursorFetchInclude30m = !cursorFetchInclude30m;
-    UsageSnapshot freshCursor=cursor.fetch(config.cursor,config.verifyTls,want30m);
-    if(freshCursor.ok){
-      freshCursor.receivedAtMs=millis();
-      if(!want30m && us.ok && us.recent30m.available) freshCursor.recent30m = us.recent30m;
-      us=freshCursor;
-    }else if(us.ok){us.status="stale: "+freshCursor.status;}
-    else us=freshCursor;
-    Serial.printf("[usage][cursor] %s (30m=%s)\n",us.status.c_str(), want30m?"fetch":"reuse");
-    pumpLocalServices();
-    UsageSnapshot freshCodex=codex.fetch(config.codex,config.verifyTls);
-    if(freshCodex.ok){freshCodex.receivedAtMs=millis();updateCodexPace(freshCodex);applyCodexCreditsFallback(freshCodex);cs=freshCodex;}
-    else if(cs.ok){
-      cs.status="stale: "+freshCodex.status;
-      Serial.printf("[usage][codex] Keeping last valid snapshot after %s\n",freshCodex.status.c_str());
-    }else cs=freshCodex;
-    Serial.printf("[usage][codex] %s\n",cs.status.c_str());
-    pumpLocalServices();
-    UsageSnapshot freshClaude=claude.fetch(config.claude,config.verifyTls);
-    if(freshClaude.ok){
-      freshClaude.receivedAtMs=millis();
-      bool claudeCfgDirty=false;
-      if(freshClaude.updated.length() && config.claude.accountId != freshClaude.updated){
-        config.claude.accountId=freshClaude.updated;
-        claudeCfgDirty=true;
-        Serial.printf("[usage][claude] Cached organization %s\n",config.claude.accountId.c_str());
-      }
-      if(freshClaude.plan.length() && config.claudePlan != freshClaude.plan){
-        config.claudePlan=freshClaude.plan;
-        claudeCfgDirty=true;
-        Serial.printf("[usage][claude] Cached plan badge %s\n",config.claudePlan.c_str());
-      }
-      if(claudeCfgDirty && saveConfig(config)) Serial.println("[usage][claude] NVS updated");
-      freshClaude.updated="";
-      updateClaudePace(freshClaude);
-      ls=freshClaude;
-    }else if(ls.ok){
-      // Keep bars on 429/cooldown — Anthropic rate-limits the OAuth usage API.
-      ls.status="stale: "+freshClaude.status;
-      Serial.printf("[usage][claude] Keeping last valid snapshot after %s\n",freshClaude.status.c_str());
-    }else ls=freshClaude;
-    Serial.printf("[usage][claude] %s\n",ls.status.c_str());
-    pumpLocalServices();
-    // Always refresh the off-screen usage widgets so switching back is instant.
-    paintUsageFromCache();
-    haMqttPublish(us, cs, ls, buildDeviceMeta());
+
+  // Stagger provider HTTPS: at most one provider per loop tick so the screen
+  // cannot freeze for a full Cursor+Codex+Claude chain (previously 30–60s).
+  if (usageRefreshRequested) {
+    forcedUsageMask = 0x7;
+    usageRefreshRequested = false;
   }
+  if (WiFi.status() == WL_CONNECTED) {
+    const uint32_t interval = (uint32_t)config.refreshMinutes * 60000UL;
+    const bool dueCursor = (forcedUsageMask & 0x1) || !lastCursorFetchMs || millis() - lastCursorFetchMs > interval;
+    const bool dueCodex = (forcedUsageMask & 0x2) || !lastCodexFetchMs || millis() - lastCodexFetchMs > interval;
+    const bool dueClaude = (forcedUsageMask & 0x4) || !lastClaudeFetchMs || millis() - lastClaudeFetchMs > interval;
+    if (dueCursor || dueCodex || dueClaude) {
+      auto afterProvider = [&]() {
+        paintUsageFromCache();
+        haMqttPublish(us, cs, ls, buildDeviceMeta());
+        loopWatchPump();
+      };
+      for (uint8_t n = 0; n < 3; ++n) {
+        uint8_t provider = (usageFetchRoundRobin + n) % 3;
+        if (provider == 0 && dueCursor) {
+          loopWatchTick("usage-cursor");
+          Serial.printf("[usage] Refreshing Cursor, heap=%u\n", (unsigned)ESP.getFreeHeap());
+          const bool want30m = cursorFetchInclude30m;
+          cursorFetchInclude30m = !cursorFetchInclude30m;
+          UsageSnapshot freshCursor = cursor.fetch(config.cursor, config.verifyTls, want30m);
+          if (freshCursor.ok) {
+            freshCursor.receivedAtMs = millis();
+            if (!want30m && us.ok && us.recent30m.available) freshCursor.recent30m = us.recent30m;
+            us = freshCursor;
+          } else if (us.ok) us.status = "stale: " + freshCursor.status;
+          else us = freshCursor;
+          Serial.printf("[usage][cursor] %s (30m=%s)\n", us.status.c_str(), want30m ? "fetch" : "reuse");
+          lastCursorFetchMs = millis();
+          forcedUsageMask &= ~0x1;
+          usageFetchRoundRobin = 1;
+          afterProvider();
+          break;
+        }
+        if (provider == 1 && dueCodex) {
+          loopWatchTick("usage-codex");
+          Serial.printf("[usage] Refreshing Codex, heap=%u\n", (unsigned)ESP.getFreeHeap());
+          UsageSnapshot freshCodex = codex.fetch(config.codex, config.verifyTls);
+          if (freshCodex.ok) {
+            freshCodex.receivedAtMs = millis();
+            updateCodexPace(freshCodex);
+            applyCodexCreditsFallback(freshCodex);
+            cs = freshCodex;
+          } else if (cs.ok) {
+            cs.status = "stale: " + freshCodex.status;
+            Serial.printf("[usage][codex] Keeping last valid snapshot after %s\n", freshCodex.status.c_str());
+          } else cs = freshCodex;
+          Serial.printf("[usage][codex] %s\n", cs.status.c_str());
+          lastCodexFetchMs = millis();
+          forcedUsageMask &= ~0x2;
+          usageFetchRoundRobin = 2;
+          afterProvider();
+          break;
+        }
+        if (provider == 2 && dueClaude) {
+          loopWatchTick("usage-claude");
+          Serial.printf("[usage] Refreshing Claude, heap=%u\n", (unsigned)ESP.getFreeHeap());
+          UsageSnapshot freshClaude = claude.fetch(config.claude, config.verifyTls);
+          if (freshClaude.ok) {
+            freshClaude.receivedAtMs = millis();
+            bool claudeCfgDirty = false;
+            if (freshClaude.updated.length() && config.claude.accountId != freshClaude.updated) {
+              config.claude.accountId = freshClaude.updated;
+              claudeCfgDirty = true;
+              Serial.printf("[usage][claude] Cached organization %s\n", config.claude.accountId.c_str());
+            }
+            if (freshClaude.plan.length() && config.claudePlan != freshClaude.plan) {
+              config.claudePlan = freshClaude.plan;
+              claudeCfgDirty = true;
+              Serial.printf("[usage][claude] Cached plan badge %s\n", config.claudePlan.c_str());
+            }
+            if (claudeCfgDirty && saveConfig(config)) Serial.println("[usage][claude] NVS updated");
+            freshClaude.updated = "";
+            updateClaudePace(freshClaude);
+            ls = freshClaude;
+          } else if (ls.ok) {
+            ls.status = "stale: " + freshClaude.status;
+            Serial.printf("[usage][claude] Keeping last valid snapshot after %s\n", freshClaude.status.c_str());
+          } else ls = freshClaude;
+          Serial.printf("[usage][claude] %s\n", ls.status.c_str());
+          lastClaudeFetchMs = millis();
+          forcedUsageMask &= ~0x4;
+          usageFetchRoundRobin = 0;
+          afterProvider();
+          break;
+        }
+      }
+    }
+  }
+  loopWatchTick("idle");
   delay(5);
 }

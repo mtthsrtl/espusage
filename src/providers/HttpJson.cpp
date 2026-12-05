@@ -1,4 +1,5 @@
 #include "providers/HttpJson.h"
+#include "LoopWatch.h"
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 #include <string.h>
@@ -66,10 +67,8 @@ void httpDiagFill(JsonArray out) {
 }
 
 static void breathe() {
-  // Keep FreeRTOS idle/task housekeeping alive during long TLS work.
-  yield();
-  delay(1);
-  yield();
+  // Keep LVGL/web + FreeRTOS alive during long TLS work (was a common UI freeze).
+  loopWatchPump();
 }
 
 static bool request(const String &method, const String &url, const ProviderConfig &cfg, bool verifyTls,
