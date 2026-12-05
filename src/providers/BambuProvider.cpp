@@ -195,11 +195,13 @@ void BambuClient::disconnect() {
 void BambuClient::requestPushAll() {
   if (!mqttClient.connected() || !config.serial.length()) return;
   String topic = "device/" + config.serial + "/request";
-  const char *payload = "{\"pushing\":{\"sequence_id\":\"0\",\"command\":\"pushall\"}}";
-  if (mqttClient.publish(topic.c_str(), payload)) {
-    lastPushAllMs = millis();
-    Serial.println("[bambu][mqtt] pushall requested");
-  }
+  // Cloud/local firmwares accept either pushing.pushall or print.push_status.
+  const char *pushAll = "{\"pushing\":{\"sequence_id\":\"0\",\"command\":\"pushall\",\"version\":1,\"push_target\":1}}";
+  const char *pushStatus = "{\"print\":{\"sequence_id\":\"0\",\"command\":\"push_status\"}}";
+  bool ok = mqttClient.publish(topic.c_str(), pushAll);
+  mqttClient.publish(topic.c_str(), pushStatus);
+  lastPushAllMs = millis();
+  Serial.printf("[bambu][mqtt] pushall/push_status requested (%s)\n", ok ? "ok" : "publish failed");
 }
 
 bool BambuClient::cloudLogin() {
@@ -444,7 +446,7 @@ void BambuClient::connect() {
   disconnect();
   activeClient = this;
   mqttClient.setCallback(mqttCallback);
-  mqttClient.setBufferSize(24576);
+  mqttClient.setBufferSize(32768);
   mqttClient.setKeepAlive(30);
   mqttClient.setSocketTimeout(10);
 
@@ -491,29 +493,10 @@ void BambuClient::connect() {
 
 void BambuClient::handleMessage(const char *topic, const uint8_t *payload, unsigned int length) {
   if (!topic || !payload || !length) return;
-  JsonDocument filter;
-  JsonObject printFilter = filter["print"].to<JsonObject>();
-  printFilter["gcode_state"] = true;
-  printFilter["mc_percent"] = true;
-  printFilter["mc_remaining_time"] = true;
-  printFilter["nozzle_temper"] = true;
-  printFilter["bed_temper"] = true;
-  printFilter["nozzle_target_temper"] = true;
-  printFilter["bed_target_temper"] = true;
-  printFilter["layer_num"] = true;
-  printFilter["total_layer_num"] = true;
-  printFilter["spd_mag"] = true;
-  printFilter["spd_lvl"] = true;
-  printFilter["stg_cur"] = true;
-  printFilter["cooling_fan_speed"] = true;
-  printFilter["big_fan1_speed"] = true;
-  printFilter["wifi_signal"] = true;
-  printFilter["gcode_file"] = true;
-  printFilter["subtask_name"] = true;
-  printFilter["command"] = true;
-
+  // No ArduinoJson Filter: filtered parses previously kept temps but dropped progress fields
+  // from large pushall frames. Heap/PSRAM is sufficient for full print objects.
   JsonDocument doc;
-  DeserializationError err = deserializeJson(doc, payload, length, DeserializationOption::Filter(filter));
+  DeserializationError err = deserializeJson(doc, payload, length);
   if (err) {
     Serial.printf("[bambu][mqtt] JSON parse: %s (%u bytes)\n", err.c_str(), length);
     return;
@@ -521,7 +504,6 @@ void BambuClient::handleMessage(const char *topic, const uint8_t *payload, unsig
   if (!doc["print"].is<JsonObject>()) return;
   JsonObject print = doc["print"].as<JsonObject>();
 
-  // Accept string/number variants; filtered JSON sometimes fails strict is<const char*>().
   if (!print["gcode_state"].isNull()) {
     const char *state = print["gcode_state"].as<const char *>();
     latest.state = state ? state : print["gcode_state"].as<String>();
@@ -544,6 +526,10 @@ void BambuClient::handleMessage(const char *topic, const uint8_t *payload, unsig
   if (!print["stg_cur"].isNull()) {
     latest.stageId = print["stg_cur"].as<int>();
     latest.stage = stageLabel(latest.stageId);
+  }
+  if (latest.state.length() == 0 && latest.percent < 0) {
+    Serial.printf("[bambu][mqtt] progress missing in %uB frame, cmd=%s\n", length,
+                  print["command"].isNull() ? "-" : print["command"].as<const char *>());
   }
   int partFan = readFanField(print["cooling_fan_speed"]);
   if (partFan >= 0) latest.partFanPercent = partFan;
