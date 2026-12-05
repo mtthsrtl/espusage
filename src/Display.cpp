@@ -61,7 +61,12 @@ static lv_obj_t *printPercentBar = nullptr, *printLayerBar = nullptr;
 static lv_obj_t *printNozzleBar = nullptr, *printBedBar = nullptr, *printNozzleTargetMarker = nullptr;
 static lv_obj_t *printPartFanBar = nullptr, *printAuxFanBar = nullptr;
 static lv_obj_t *printModeLabel = nullptr, *printNetworkLabel = nullptr;
-static lv_obj_t *printWifiLabel = nullptr, *printQualityLabel = nullptr, *printRefreshLabel = nullptr;
+static lv_obj_t *printWifiLabel = nullptr, *printRefreshLabel = nullptr;
+static lv_obj_t *printLinkBars[5] = {};
+static constexpr int PRINT_LINK_BAR_COUNT = 5;
+static constexpr int PRINT_LINK_BAR_W = 4;
+static constexpr int PRINT_LINK_BAR_GAP = 3;
+static constexpr int PRINT_LINK_BAR_HEIGHTS[5] = {6, 9, 12, 15, 18};
 static lv_obj_t *printAmsHumidityLabel = nullptr, *printAmsTempLabel = nullptr, *printAmsBar = nullptr;
 static uint8_t printAmsOkMax = 32, printAmsGoodMax = 40, printAmsWarnMax = 45;
 static constexpr int PRINT_NOZZLE_BAR_X = 20, PRINT_NOZZLE_BAR_Y = 272, PRINT_NOZZLE_BAR_W = 200, PRINT_NOZZLE_BAR_H = 12;
@@ -607,8 +612,24 @@ static void buildPrintScreen(uint32_t bg) {
 
   printWifiLabel = label(printScreen, "WIFI --", &lv_font_montserrat_12, C(0xA0A8B4));
   lv_obj_set_pos(printWifiLabel, 20, 448);
-  printQualityLabel = label(printScreen, "LINK --", &lv_font_montserrat_12, C(0xA0A8B4));
-  lv_obj_align(printQualityLabel, LV_ALIGN_BOTTOM_MID, 0, -16);
+  {
+    const int totalW = PRINT_LINK_BAR_COUNT * PRINT_LINK_BAR_W + (PRINT_LINK_BAR_COUNT - 1) * PRINT_LINK_BAR_GAP;
+    const int maxH = PRINT_LINK_BAR_HEIGHTS[PRINT_LINK_BAR_COUNT - 1];
+    const int baseX = (480 - totalW) / 2;
+    const int baseY = 480 - 16 - maxH;
+    for (int i = 0; i < PRINT_LINK_BAR_COUNT; ++i) {
+      lv_obj_t *bar = lv_obj_create(printScreen);
+      printLinkBars[i] = bar;
+      lv_obj_set_size(bar, PRINT_LINK_BAR_W, PRINT_LINK_BAR_HEIGHTS[i]);
+      lv_obj_set_pos(bar, baseX + i * (PRINT_LINK_BAR_W + PRINT_LINK_BAR_GAP), baseY + (maxH - PRINT_LINK_BAR_HEIGHTS[i]));
+      lv_obj_set_style_bg_color(bar, C(0x3A424C), 0);
+      lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+      lv_obj_set_style_border_width(bar, 0, 0);
+      lv_obj_set_style_radius(bar, 1, 0);
+      lv_obj_set_style_pad_all(bar, 0, 0);
+      lv_obj_clear_flag(bar, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    }
+  }
   printRefreshLabel = label(printScreen, "REF --", &lv_font_montserrat_12, C(0xA0A8B4));
   lv_obj_align(printRefreshLabel, LV_ALIGN_BOTTOM_RIGHT, -20, -16);
 }
@@ -1248,14 +1269,26 @@ void displayUpdatePrint(const BambuStatus &status) {
     }
     lv_label_set_text(printWifiLabel, wifi.c_str());
   }
-  if (printQualityLabel) {
-    String quality = status.linkQuality.length() ? ("LINK " + status.linkQuality) : "LINK --";
+  {
+    int filled = 0;
     uint32_t color = 0xA0A8B4;
-    if (status.linkQuality == "EXCELLENT" || status.linkQuality == "GOOD") color = 0x35D078;
-    else if (status.linkQuality == "FAIR") color = 0xF0A020;
-    else if (status.linkQuality == "WEAK" || status.linkQuality == "POOR") color = 0xE06C75;
-    lv_label_set_text(printQualityLabel, quality.c_str());
-    lv_obj_set_style_text_color(printQualityLabel, C(color), 0);
+    if (status.linkQuality == "EXCELLENT") { filled = 5; color = 0x35D078; }
+    else if (status.linkQuality == "GOOD") { filled = 4; color = 0x35D078; }
+    else if (status.linkQuality == "FAIR") { filled = 3; color = 0xF0A020; }
+    else if (status.linkQuality == "WEAK") { filled = 2; color = 0xE06C75; }
+    else if (status.linkQuality == "POOR") { filled = 1; color = 0xE06C75; }
+    else if (status.wifiSignalValid) {
+      // Fallback from RSSI if label missing.
+      if (status.wifiRssi >= -50) { filled = 5; color = 0x35D078; }
+      else if (status.wifiRssi >= -60) { filled = 4; color = 0x35D078; }
+      else if (status.wifiRssi >= -70) { filled = 3; color = 0xF0A020; }
+      else if (status.wifiRssi >= -80) { filled = 2; color = 0xE06C75; }
+      else { filled = 1; color = 0xE06C75; }
+    }
+    for (int i = 0; i < PRINT_LINK_BAR_COUNT; ++i) {
+      if (!printLinkBars[i]) continue;
+      lv_obj_set_style_bg_color(printLinkBars[i], C(i < filled ? color : 0x3A424C), 0);
+    }
   }
   if (printRefreshLabel) {
     String refresh = "REF --";
