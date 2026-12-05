@@ -64,7 +64,7 @@ static lv_obj_t *printModeLabel = nullptr, *printNetworkLabel = nullptr;
 static lv_obj_t *printWifiLabel = nullptr, *printQualityLabel = nullptr, *printRefreshLabel = nullptr;
 static lv_obj_t *printAmsHumidityLabel = nullptr, *printAmsTempLabel = nullptr, *printAmsBar = nullptr;
 static uint8_t printAmsOkMax = 32, printAmsGoodMax = 40, printAmsWarnMax = 45;
-static constexpr int PRINT_NOZZLE_BAR_X = 20, PRINT_NOZZLE_BAR_Y = 368, PRINT_NOZZLE_BAR_W = 200, PRINT_NOZZLE_BAR_H = 12;
+static constexpr int PRINT_NOZZLE_BAR_X = 20, PRINT_NOZZLE_BAR_Y = 272, PRINT_NOZZLE_BAR_W = 200, PRINT_NOZZLE_BAR_H = 12;
 static constexpr int PRINT_NOZZLE_TEMP_MAX = 250;
 static uint8_t warningLevel = 70, criticalLevel = 90;
 static uint32_t backgroundColorValue = 0;
@@ -565,20 +565,11 @@ static void buildPrintScreen(uint32_t bg) {
   lv_obj_set_pos(printLayerLabel, 20, 204);
   printLayerBar = makePrintBar(printScreen, 20, 228, 440, 14, 0x5B9BD5);
 
-  // Prominent AMS climate block (Shelly BLU H&T).
-  lv_obj_t *amsCap = label(printScreen, "AMS HUMIDITY", &lv_font_montserrat_14, C(0x929292));
-  lv_obj_set_pos(amsCap, 20, 252);
-  printAmsHumidityLabel = label(printScreen, "--%", &lv_font_montserrat_32, C(0xA0A8B4));
-  lv_obj_set_pos(printAmsHumidityLabel, 20, 272);
-  printAmsTempLabel = label(printScreen, "-- C", &lv_font_montserrat_20, C(0xA0A8B4));
-  lv_obj_align(printAmsTempLabel, LV_ALIGN_TOP_RIGHT, -20, 284);
-  printAmsBar = makePrintBar(printScreen, 20, 316, 440, 22, 0x35D078);
-  lv_bar_set_range(printAmsBar, 0, 100);
-
+  // Nozzle / bed first (print-critical), AMS humidity lower on the screen.
   lv_obj_t *nozzleCap = label(printScreen, "NOZZLE", &lv_font_montserrat_12, C(0x929292));
-  lv_obj_set_pos(nozzleCap, 20, 348);
+  lv_obj_set_pos(nozzleCap, 20, 252);
   printNozzleLabel = label(printScreen, "-- C", &lv_font_montserrat_14, C(0xF2F2F2));
-  lv_obj_set_pos(printNozzleLabel, 90, 348);
+  lv_obj_set_pos(printNozzleLabel, 90, 252);
   printNozzleBar = makePrintBar(printScreen, PRINT_NOZZLE_BAR_X, PRINT_NOZZLE_BAR_Y, PRINT_NOZZLE_BAR_W, PRINT_NOZZLE_BAR_H, 0xF0A020);
   lv_bar_set_range(printNozzleBar, 0, PRINT_NOZZLE_TEMP_MAX);
   printNozzleTargetMarker = lv_obj_create(printScreen);
@@ -593,17 +584,26 @@ static void buildPrintScreen(uint32_t bg) {
   lv_obj_add_flag(printNozzleTargetMarker, LV_OBJ_FLAG_HIDDEN);
 
   lv_obj_t *bedCap = label(printScreen, "BED", &lv_font_montserrat_12, C(0x929292));
-  lv_obj_set_pos(bedCap, 250, 348);
+  lv_obj_set_pos(bedCap, 250, 252);
   printBedLabel = label(printScreen, "-- C", &lv_font_montserrat_14, C(0xF2F2F2));
-  lv_obj_set_pos(printBedLabel, 300, 348);
-  printBedBar = makePrintBar(printScreen, 250, 368, 210, 12, 0xE06C75);
+  lv_obj_set_pos(printBedLabel, 300, 252);
+  printBedBar = makePrintBar(printScreen, 250, 272, 210, 12, 0xE06C75);
 
   printPartFanLabel = label(printScreen, "PART --%", &lv_font_montserrat_14, C(0xA0A8B4));
-  lv_obj_set_pos(printPartFanLabel, 20, 392);
+  lv_obj_set_pos(printPartFanLabel, 20, 296);
   printPartFanBar = nullptr;
   printAuxFanLabel = label(printScreen, "AUX --%", &lv_font_montserrat_14, C(0xA0A8B4));
-  lv_obj_set_pos(printAuxFanLabel, 250, 392);
+  lv_obj_set_pos(printAuxFanLabel, 250, 296);
   printAuxFanBar = nullptr;
+
+  lv_obj_t *amsCap = label(printScreen, "AMS HUMIDITY", &lv_font_montserrat_14, C(0x929292));
+  lv_obj_set_pos(amsCap, 20, 328);
+  printAmsHumidityLabel = label(printScreen, "--%", &lv_font_montserrat_32, C(0xA0A8B4));
+  lv_obj_set_pos(printAmsHumidityLabel, 20, 348);
+  printAmsTempLabel = label(printScreen, "-- C", &lv_font_montserrat_20, C(0xA0A8B4));
+  lv_obj_align(printAmsTempLabel, LV_ALIGN_TOP_RIGHT, -20, 360);
+  printAmsBar = makePrintBar(printScreen, 20, 400, 440, 22, 0x35D078);
+  lv_bar_set_range(printAmsBar, 0, 100);
 
   printWifiLabel = label(printScreen, "WIFI --", &lv_font_montserrat_12, C(0xA0A8B4));
   lv_obj_set_pos(printWifiLabel, 20, 448);
