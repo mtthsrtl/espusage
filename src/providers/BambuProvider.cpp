@@ -237,7 +237,9 @@ bool BambuClient::cloudLogin() {
   http.end();
   Serial.printf("[bambu][cloud] login HTTP %d, bytes=%u\n", code, (unsigned)response.length());
   if (code <= 0) {
-    latest.status = "cloud login network error";
+    // HTTPC_ERROR_* — often Cloudflare RST, DNS, or TLS handshake on ESP.
+    latest.status = String("cloud login network error (") + HTTPClient::errorToString(code) + ")";
+    Serial.printf("[bambu][cloud] login network fail: %s\n", HTTPClient::errorToString(code).c_str());
     return false;
   }
   if (!response.length()) {
@@ -467,12 +469,29 @@ void BambuClient::connect() {
     latest.connected = false;
     latest.ok = false;
     int state = mqttClient.state();
+    if (mqttFailStreak < 255) mqttFailStreak++;
     latest.status = "mqtt connect failed: " + String(state);
-    Serial.printf("[bambu][mqtt] Connect failed, state=%d\n", state);
-    if (config.mode == 1 && config.password.length()) {
-      Serial.println("[bambu][cloud] Retrying login after MQTT failure");
-      config.cloudToken = "";
-      ensureCloudAuth(true);
+    Serial.printf("[bambu][mqtt] Connect failed, state=%d streak=%u\n", state, mqttFailStreak);
+    // Never wipe a working PC-pushed cloud token. ESP password login is often
+    // blocked (Cloudflare/TLS) and previously left the device stuck in
+    // "cloud login network error" until the screen was toggled.
+    uint32_t nowLogin = millis();
+    bool canRetryLogin = config.mode == 1 && config.password.length() && mqttFailStreak >= 3 &&
+                         (!lastCloudLoginAttemptMs || nowLogin - lastCloudLoginAttemptMs > 120000UL);
+    if (canRetryLogin) {
+      lastCloudLoginAttemptMs = nowLogin;
+      String previousToken = config.cloudToken;
+      String previousUser = config.userId;
+      Serial.println("[bambu][cloud] MQTT keeps failing; trying one cloud re-login (token kept on failure)");
+      if (cloudLogin()) {
+        cloudFetchUserId();
+        mqttFailStreak = 0;
+      } else {
+        config.cloudToken = previousToken;
+        config.userId = previousUser;
+        Serial.println("[bambu][cloud] Re-login failed; keeping previous cloud session");
+        if (previousToken.length()) latest.status = "mqtt fail; kept cloud token (ESP login blocked)";
+      }
     }
     return;
   }
@@ -484,6 +503,7 @@ void BambuClient::connect() {
     disconnect();
     return;
   }
+  mqttFailStreak = 0;
   latest.connected = true;
   latest.needsVerifyCode = false;
   latest.status = "waiting for status";

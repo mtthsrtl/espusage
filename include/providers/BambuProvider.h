@@ -70,5 +70,7 @@ class BambuClient {
   uint32_t lastConnectAttemptMs = 0;
   uint32_t lastPushAllMs = 0;
   uint32_t lastReportMs = 0;
+  uint32_t lastCloudLoginAttemptMs = 0;
+  uint8_t mqttFailStreak = 0;
   String clientId;
 };
