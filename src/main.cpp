@@ -14,12 +14,13 @@
 #include "providers/CursorProvider.h"
 #include "providers/ClaudeProvider.h"
 #include "providers/BambuProvider.h"
+#include "providers/ShellyProvider.h"
 
 // HTTPS + ArduinoJson need more than the default 8 KB loop stack; overflows
 // were rebooting the panel every refresh cycle (~2 minutes).
 size_t getArduinoLoopTaskStackSize() { return 24576; }
 
-static AppConfig config; static CodexProvider codex; static CursorProvider cursor; static ClaudeProvider claude; static BambuClient bambu;
+static AppConfig config; static CodexProvider codex; static CursorProvider cursor; static ClaudeProvider claude; static BambuClient bambu; static ShellyClient shelly;
 static UsageSnapshot cs,us,ls; static uint32_t lastFetch=0, lastPrintUiMs=0; static bool usageRefreshRequested=false;
 static bool cursorFetchInclude30m = true;
 static esp_reset_reason_t bootResetReason = ESP_RST_UNKNOWN;
@@ -79,7 +80,27 @@ static void handleBambuSessionApplied() {
                 config.bambu.cloudToken.length() ? "stored" : "missing");
   if (displayGetScreen() == DisplayScreen::Print) {
     bambu.setActive(true);
+    shelly.configure(config.shelly);
+    shelly.setActive(config.shelly.enabled);
     BambuStatus status = bambu.snapshot();
+    ShellyStatus ams = shelly.snapshot();
+    status.amsOk = ams.ok; status.amsHumidity = ams.humidity; status.amsTemperatureC = ams.temperatureC; status.amsStatus = ams.status;
+    displayUpdatePrint(status);
+    webUpdatePrint(status);
+  }
+}
+
+static void handleShellySessionApplied() {
+  shelly.configure(config.shelly);
+  Serial.printf("[shelly][session] Applied AMS sensor id=%s server=%s key=%s\n",
+                config.shelly.deviceId.c_str(), config.shelly.server.c_str(),
+                config.shelly.authKey.length() ? "stored" : "missing");
+  bool onPrint = displayGetScreen() == DisplayScreen::Print;
+  shelly.setActive(onPrint && config.shelly.enabled);
+  if (onPrint) {
+    BambuStatus status = bambu.snapshot();
+    ShellyStatus ams = shelly.snapshot();
+    status.amsOk = ams.ok; status.amsHumidity = ams.humidity; status.amsTemperatureC = ams.temperatureC; status.amsStatus = ams.status;
     displayUpdatePrint(status);
     webUpdatePrint(status);
   }
@@ -101,15 +122,20 @@ static bool handleViewChange(const char *screen) {
       return false;
     }
     bambu.configure(config.bambu);
+    shelly.configure(config.shelly);
     if (!displaySetScreen(DisplayScreen::Print)) return false;
     bambu.setActive(true);
+    shelly.setActive(config.shelly.enabled);
     BambuStatus status = bambu.snapshot();
+    ShellyStatus ams = shelly.snapshot();
+    status.amsOk = ams.ok; status.amsHumidity = ams.humidity; status.amsTemperatureC = ams.temperatureC; status.amsStatus = ams.status;
     displayUpdatePrint(status);
     webUpdatePrint(status);
     return true;
   }
 
   bambu.setActive(false);
+  shelly.setActive(false);
   webUpdatePrint(bambu.snapshot());
   return displaySetScreen(DisplayScreen::Usage);
 }
@@ -363,6 +389,7 @@ void setup(){
   Serial.printf("[config][nvs] Codex: enabled=%s, access_token=%s, account_id=%s, mode=%s\n",config.codex.enabled?"yes":"no",config.codex.token.length()?"stored":"missing",config.codex.accountId.length()?"stored":"missing",config.codex.endpoint.length()?"adapter":"direct");
   Serial.printf("[config][nvs] Claude: enabled=%s, session=%s, org=%s, plan=%s\n",config.claude.enabled?"yes":"no",config.claude.token.length()?"stored":"missing",config.claude.accountId.length()?"stored":"missing",config.claudePlan.c_str());
   Serial.printf("[config][nvs] Bambu: enabled=%s, mode=%s, serial=%s\n",config.bambu.enabled?"yes":"no",config.bambu.mode==1?"cloud":"local",config.bambu.serial.c_str());
+  Serial.printf("[config][nvs] Shelly AMS: enabled=%s, id=%s, server=%s\n",config.shelly.enabled?"yes":"no",config.shelly.deviceId.c_str(),config.shelly.server.c_str());
   Serial.printf("[config][nvs] MQTT: enabled=%s, host=%s, port=%u\n",config.mqtt.enabled?"yes":"no",config.mqtt.host.c_str(),config.mqtt.port);
   Serial.printf("[config][nvs] Display off time: %s, %02u:%02u-%02u:%02u Europe/Berlin\n",config.displayOffEnabled?"enabled":"disabled",config.displayOffFromMinutes/60,config.displayOffFromMinutes%60,config.displayOffUntilMinutes/60,config.displayOffUntilMinutes%60);
   Serial.printf("[config][nvs] refresh=%umin, auto_reboot=%s/%uh\n",config.refreshMinutes,config.automaticRebootEnabled?"on":"off",config.automaticRebootHours);
@@ -375,14 +402,17 @@ void setup(){
   ls.provider="Claude"; ls.status=config.claude.enabled?"loading":"disabled";
   bool rotateSecondary=config.codex.enabled&&config.codex.token.length()>0&&config.claude.enabled&&config.claude.token.length()>0;
   displayUpdate(cs,us,ls,rotateSecondary,config.warningPercent,config.criticalPercent,config.refreshMinutes);
-  bambu.configure(config.bambu);bambu.setActive(false);haMqttBegin(config);
-  webBegin(config,!connected,requestUsageRefresh,handleViewChange,handleBambuSessionApplied);
+  bambu.configure(config.bambu);bambu.setActive(false);
+  shelly.configure(config.shelly);shelly.setActive(false);
+  haMqttBegin(config);
+  webBegin(config,!connected,requestUsageRefresh,handleViewChange,handleBambuSessionApplied,handleShellySessionApplied);
   Serial.println("[boot] Web portal ready");
 }
 void loop(){
   displayLoop(); webLoop(); updateDisplayPower(); updateAutomaticReboot();
   haMqttLoop();
   bambu.loop();
+  shelly.loop(config.verifyTls);
   if(bambu.isActive()&&millis()-lastPrintUiMs>=500){
     lastPrintUiMs=millis();
     if(bambu.takeAuthDirty()){
@@ -390,6 +420,8 @@ void loop(){
       if(saveConfig(config)) Serial.println("[bambu][nvs] Cached cloud token/user/serial");
     }
     BambuStatus status=bambu.snapshot();
+    ShellyStatus ams=shelly.snapshot();
+    status.amsOk=ams.ok; status.amsHumidity=ams.humidity; status.amsTemperatureC=ams.temperatureC; status.amsStatus=ams.status;
     displayUpdatePrint(status);
     webUpdatePrint(status);
   }

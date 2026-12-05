@@ -14,7 +14,7 @@ Native, standalone firmware for the 4-inch GUITION ESP32-S3 4848S040 (480×480),
 - Browser-based Wi-Fi scan, network selection, password entry, and NVS-backed reset/reconfiguration
 - Local web configuration at `http://espusage.local/` or the IP shown on screen
 - Runtime configuration stored in ESP32 NVS; provider secrets are not compiled into firmware or returned by diagnostics
-- Browser-upload OTA page, dual OTA partitions, `/api/health`, redacted `/api/status`, sanitized live `/api/usage`, flat Home Assistant endpoints under `/api/ha/*`, optional MQTT Discovery publish to an existing broker, live `/api/touch` diagnostics, and a separate Bambu A1 print screen switched via `/api/view`
+- Browser-upload OTA page, dual OTA partitions, `/api/health`, redacted `/api/status`, sanitized live `/api/usage`, flat Home Assistant endpoints under `/api/ha/*`, optional MQTT Discovery publish to an existing broker, live `/api/touch` diagnostics, a Bambu A1 print screen switched via `/api/view`, and optional Shelly BLU H&T AMS humidity/temperature on that print screen via Shelly Cloud
 - Separate transport, Codex adapter, and Cursor provider modules
 
 The display uses the 4848S040 RGB pinout: GPIO 39/48/47 for panel control, GPIO 18/17/16/21 for timing, GPIO 19/45 for GT911 touch, and GPIO 38 for the backlight. Arduino_GFX is configured with 10/8/50 horizontal and 10/8/20 vertical porch/pulse values at a 10 MHz pixel clock.
@@ -166,6 +166,22 @@ Tested with PlatformIO `espressif32@6.12.0`, Arduino-ESP32 2.0.17, Arduino_GFX 1
 | `/api/display?mode=toggle\|used\|remaining` | GET | Change the displayed usage mode |
 | `/api/display/toggle` | GET/POST | Toggle the physical display backlight and return its new state |
 | `/api/view?screen=usage\|print\|toggle` | GET | Switch the physical display between usage and Bambu print screens (no API key; boot always starts on usage; MQTT only while print is active) |
+| `/api/shelly/session` | POST | Save Shelly Cloud AMS sensor (`shelly_srv`, `shelly_key`, `shelly_id`) and apply without full settings form |
+
+### Shelly BLU H&T (AMS climate)
+
+On the print screen, ESP Usage can show AMS humidity and temperature from a Shelly BLU H&T via the Shelly Cloud API. Configure **Shelly BLU H&T (AMS)** in the web UI (server host + authorization cloud key + device id) or:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri "http://espusage.local/api/shelly/session" -Body @{
+  shelly_srv = "shelly-XX-eu.shelly.cloud"
+  shelly_key = "YOUR_AUTH_KEY"
+  shelly_id  = "XB137192906598743"
+  shelly_mac = "7c:c6:b6:76:a9:57"
+}
+```
+
+Polling runs only while the print screen is active (default 60 s). Humidity colors (defaults): under 32% green, under 40% light green, under 45% orange, otherwise red.
 
 ### Bambu Cloud setup (no LAN Only)
 

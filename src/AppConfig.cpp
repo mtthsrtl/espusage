@@ -76,6 +76,18 @@ bool loadConfig(AppConfig &c) {
   c.mqtt.password = prefs.getString("mqtt_pw", "");
   c.mqtt.prefix = prefs.getString("mqtt_prefix", "espusage");
   if (!c.mqtt.prefix.length()) c.mqtt.prefix = "espusage";
+  c.shelly.enabled = prefs.getBool("shelly_on", false);
+  c.shelly.deviceId = prefs.getString("shelly_id", "XB137192906598743");
+  if (!c.shelly.deviceId.length()) c.shelly.deviceId = "XB137192906598743";
+  c.shelly.mac = prefs.getString("shelly_mac", "7c:c6:b6:76:a9:57");
+  c.shelly.server = prefs.getString("shelly_srv", "");
+  c.shelly.authKey = prefs.getString("shelly_key", "");
+  c.shelly.okMax = prefs.getUChar("shelly_ok", 32);
+  c.shelly.goodMax = prefs.getUChar("shelly_good", 40);
+  c.shelly.warnMax = prefs.getUChar("shelly_warn", 45);
+  c.shelly.pollSeconds = constrain(prefs.getUShort("shelly_poll", 60), (uint16_t)15, (uint16_t)3600);
+  if (c.shelly.okMax >= c.shelly.goodMax) c.shelly.goodMax = constrain((uint8_t)(c.shelly.okMax + 1), (uint8_t)1, (uint8_t)99);
+  if (c.shelly.goodMax >= c.shelly.warnMax) c.shelly.warnMax = constrain((uint8_t)(c.shelly.goodMax + 1), (uint8_t)2, (uint8_t)100);
   prefs.end();
   if (uiConfigVersion < UI_CONFIG_VERSION && prefs.begin("espusage", false)) {
     prefs.remove("codex_evt_url");
@@ -139,6 +151,15 @@ bool saveConfig(const AppConfig &c) {
   prefs.putString("mqtt_user", c.mqtt.user);
   prefs.putString("mqtt_pw", c.mqtt.password);
   prefs.putString("mqtt_prefix", c.mqtt.prefix.length() ? c.mqtt.prefix : "espusage");
+  prefs.putBool("shelly_on", c.shelly.enabled);
+  prefs.putString("shelly_id", c.shelly.deviceId.length() ? c.shelly.deviceId : "XB137192906598743");
+  prefs.putString("shelly_mac", c.shelly.mac);
+  prefs.putString("shelly_srv", c.shelly.server);
+  prefs.putString("shelly_key", c.shelly.authKey);
+  prefs.putUChar("shelly_ok", c.shelly.okMax);
+  prefs.putUChar("shelly_good", c.shelly.goodMax);
+  prefs.putUChar("shelly_warn", c.shelly.warnMax);
+  prefs.putUShort("shelly_poll", constrain(c.shelly.pollSeconds, (uint16_t)15, (uint16_t)3600));
   prefs.putUChar("ui_ver", UI_CONFIG_VERSION);
   prefs.end();
   return true;

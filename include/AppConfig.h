@@ -33,6 +33,18 @@ struct MqttConfig {
   String prefix = "espusage";
 };
 
+struct ShellyConfig {
+  bool enabled = false;
+  String deviceId = "XB137192906598743";
+  String mac = "7c:c6:b6:76:a9:57";
+  String server;       // e.g. shelly-42-eu.shelly.cloud (no https://)
+  String authKey;
+  uint8_t okMax = 32;      // < okMax: green
+  uint8_t goodMax = 40;    // < goodMax: light green
+  uint8_t warnMax = 45;    // < warnMax: orange; else red
+  uint16_t pollSeconds = 60;
+};
+
 struct AppConfig {
   String wifiSsid;
   String wifiPassword;
@@ -44,6 +56,7 @@ struct AppConfig {
   String claudePlan;  // cached PRO/MAX badge across reboots
   BambuConfig bambu;
   MqttConfig mqtt;
+  ShellyConfig shelly;
   String tokenApiKey;
   bool codexCreditsFallback = false;
   uint8_t brightness = 85;

@@ -33,6 +33,11 @@ struct BambuStatus {
   String fileName;
   String filament;
   String mode;
+  // Optional AMS climate from Shelly BLU H&T (filled by main, not Bambu MQTT).
+  bool amsOk = false;
+  float amsHumidity = -1;
+  float amsTemperatureC = -1;
+  String amsStatus;
 };
 
 class BambuClient {

@@ -62,6 +62,8 @@ static lv_obj_t *printNozzleBar = nullptr, *printBedBar = nullptr, *printNozzleT
 static lv_obj_t *printPartFanBar = nullptr, *printAuxFanBar = nullptr;
 static lv_obj_t *printModeLabel = nullptr, *printNetworkLabel = nullptr;
 static lv_obj_t *printWifiLabel = nullptr, *printQualityLabel = nullptr, *printRefreshLabel = nullptr;
+static lv_obj_t *printAmsHumidityLabel = nullptr, *printAmsTempLabel = nullptr;
+static uint8_t printAmsOkMax = 32, printAmsGoodMax = 40, printAmsWarnMax = 45;
 static constexpr int PRINT_NOZZLE_BAR_X = 20, PRINT_NOZZLE_BAR_Y = 306, PRINT_NOZZLE_BAR_W = 200, PRINT_NOZZLE_BAR_H = 14;
 static constexpr int PRINT_NOZZLE_TEMP_MAX = 250;
 static uint8_t warningLevel = 70, criticalLevel = 90;
@@ -598,6 +600,13 @@ static void buildPrintScreen(uint32_t bg) {
   lv_obj_set_pos(printAuxFanLabel, 250, 358);
   printAuxFanBar = makePrintBar(printScreen, 250, 382, 210, 14, 0x7AA2F7);
 
+  lv_obj_t *amsCap = label(printScreen, "AMS", &lv_font_montserrat_14, C(0x929292));
+  lv_obj_set_pos(amsCap, 20, 408);
+  printAmsHumidityLabel = label(printScreen, "RH --%", &lv_font_montserrat_16, C(0xA0A8B4));
+  lv_obj_set_pos(printAmsHumidityLabel, 70, 406);
+  printAmsTempLabel = label(printScreen, "-- C", &lv_font_montserrat_16, C(0xA0A8B4));
+  lv_obj_set_pos(printAmsTempLabel, 250, 406);
+
   printWifiLabel = label(printScreen, "WIFI --", &lv_font_montserrat_12, C(0xA0A8B4));
   lv_obj_set_pos(printWifiLabel, 20, 448);
   printQualityLabel = label(printScreen, "LINK --", &lv_font_montserrat_12, C(0xA0A8B4));
@@ -877,6 +886,9 @@ void displayBegin(const AppConfig &config) {
   paceIndicatorColor = config.paceIndicatorColor;
   paceIndicatorGlowColor = config.paceIndicatorGlowColor;
   paceIndicatorGlow = config.paceIndicatorGlow;
+  printAmsOkMax = config.shelly.okMax ? config.shelly.okMax : 32;
+  printAmsGoodMax = config.shelly.goodMax ? config.shelly.goodMax : 40;
+  printAmsWarnMax = config.shelly.warnMax ? config.shelly.warnMax : 45;
   // Bring up the board's independent GT911 bus before the RGB peripheral.
   // This also gives a useful boot-time probe even if LVGL never sees a press.
   touchBegin();
@@ -1205,6 +1217,26 @@ void displayUpdatePrint(const BambuStatus &status) {
   }
   if (printPartFanBar) lv_bar_set_value(printPartFanBar, status.partFanPercent >= 0 ? status.partFanPercent : 0, LV_ANIM_OFF);
   if (printAuxFanBar) lv_bar_set_value(printAuxFanBar, status.auxFanPercent >= 0 ? status.auxFanPercent : 0, LV_ANIM_OFF);
+  if (printAmsHumidityLabel) {
+    uint32_t color = 0xA0A8B4;
+    String text = "RH --%";
+    if (status.amsHumidity >= 0) {
+      text = "RH " + String(status.amsHumidity, 0) + "%";
+      if (status.amsHumidity < printAmsOkMax) color = 0x35D078;
+      else if (status.amsHumidity < printAmsGoodMax) color = 0x9BE15D;
+      else if (status.amsHumidity < printAmsWarnMax) color = 0xF0A020;
+      else color = 0xE06C75;
+    } else if (status.amsStatus.length()) {
+      text = status.amsStatus.substring(0, 18);
+    }
+    lv_label_set_text(printAmsHumidityLabel, text.c_str());
+    lv_obj_set_style_text_color(printAmsHumidityLabel, C(color), 0);
+  }
+  if (printAmsTempLabel) {
+    String text = status.amsTemperatureC >= -40 ? (String(status.amsTemperatureC, 1) + " C") : "-- C";
+    lv_label_set_text(printAmsTempLabel, text.c_str());
+    lv_obj_set_style_text_color(printAmsTempLabel, C(status.amsOk ? 0xF2F2F2 : 0xA0A8B4), 0);
+  }
   if (printWifiLabel) {
     String wifi = "WIFI --";
     if (status.wifiSignalValid) {
