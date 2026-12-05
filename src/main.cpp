@@ -97,13 +97,28 @@ static void handleShellySessionApplied() {
                 config.shelly.authKey.length() ? "stored" : "missing");
   bool onPrint = displayGetScreen() == DisplayScreen::Print;
   shelly.setActive(onPrint && config.shelly.enabled);
+  if (config.shelly.enabled) shelly.refreshNow(config.verifyTls);
+  ShellyStatus ams = shelly.snapshot();
+  webUpdateShelly(ams);
   if (onPrint) {
     BambuStatus status = bambu.snapshot();
-    ShellyStatus ams = shelly.snapshot();
     status.amsOk = ams.ok; status.amsHumidity = ams.humidity; status.amsTemperatureC = ams.temperatureC; status.amsStatus = ams.status;
     displayUpdatePrint(status);
     webUpdatePrint(status);
   }
+}
+
+static bool handleShellyRefresh() {
+  bool ok = shelly.refreshNow(config.verifyTls);
+  ShellyStatus ams = shelly.snapshot();
+  webUpdateShelly(ams);
+  if (displayGetScreen() == DisplayScreen::Print) {
+    BambuStatus status = bambu.snapshot();
+    status.amsOk = ams.ok; status.amsHumidity = ams.humidity; status.amsTemperatureC = ams.temperatureC; status.amsStatus = ams.status;
+    displayUpdatePrint(status);
+    webUpdatePrint(status);
+  }
+  return ok;
 }
 
 static bool handleViewChange(const char *screen) {
@@ -404,8 +419,9 @@ void setup(){
   displayUpdate(cs,us,ls,rotateSecondary,config.warningPercent,config.criticalPercent,config.refreshMinutes);
   bambu.configure(config.bambu);bambu.setActive(false);
   shelly.configure(config.shelly);shelly.setActive(false);
+  if(config.shelly.enabled){shelly.refreshNow(config.verifyTls);webUpdateShelly(shelly.snapshot());}
   haMqttBegin(config);
-  webBegin(config,!connected,requestUsageRefresh,handleViewChange,handleBambuSessionApplied,handleShellySessionApplied);
+  webBegin(config,!connected,requestUsageRefresh,handleViewChange,handleBambuSessionApplied,handleShellySessionApplied,handleShellyRefresh);
   Serial.println("[boot] Web portal ready");
 }
 void loop(){
@@ -413,6 +429,14 @@ void loop(){
   haMqttLoop();
   bambu.loop();
   shelly.loop(config.verifyTls);
+  {
+    static uint32_t lastShellyUiMs = 0;
+    ShellyStatus ams = shelly.snapshot();
+    if (!lastShellyUiMs || millis() - lastShellyUiMs >= 1000UL) {
+      lastShellyUiMs = millis();
+      webUpdateShelly(ams);
+    }
+  }
   if(bambu.isActive()&&millis()-lastPrintUiMs>=500){
     lastPrintUiMs=millis();
     if(bambu.takeAuthDirty()){

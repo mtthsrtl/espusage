@@ -18,6 +18,9 @@ static UsageRefreshHandler requestUsageRefresh;
 static ViewChangeHandler requestViewChange;
 static BambuSessionHandler applyBambuSession;
 static ShellySessionHandler applyShellySession;
+static ShellyRefreshHandler requestShellyRefresh;
+static ShellyStatus latestShelly;
+static bool hasShellySnapshot = false;
 static UsageSnapshot latestCodex;
 static UsageSnapshot latestCursor;
 static UsageSnapshot latestClaude;
@@ -308,8 +311,8 @@ static void restartAfterResponse(const String &message) {
   ESP.restart();
 }
 
-void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, ViewChangeHandler viewHandler, BambuSessionHandler sessionHandler, ShellySessionHandler shellyHandler){
- cfg=&c; isSetupMode=setupMode; requestUsageRefresh=refreshHandler; requestViewChange=viewHandler; applyBambuSession=sessionHandler; applyShellySession=shellyHandler;
+void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, ViewChangeHandler viewHandler, BambuSessionHandler sessionHandler, ShellySessionHandler shellyHandler, ShellyRefreshHandler shellyRefresh){
+ cfg=&c; isSetupMode=setupMode; requestUsageRefresh=refreshHandler; requestViewChange=viewHandler; applyBambuSession=sessionHandler; applyShellySession=shellyHandler; requestShellyRefresh=shellyRefresh;
  server.on("/",HTTP_GET,[]{server.send_P(200,"text/html",PAGE);});
  server.on("/display",HTTP_GET,[]{server.send_P(200,"text/html",PAGE);});
  server.on("/wifi",HTTP_GET,[]{server.send_P(200,"text/html",PAGE);});
@@ -353,9 +356,12 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
    d["shelly_key_stored"]=cfg->shelly.authKey.length()>0;
    d["shelly_ok_max"]=cfg->shelly.okMax; d["shelly_good_max"]=cfg->shelly.goodMax; d["shelly_warn_max"]=cfg->shelly.warnMax;
    d["shelly_poll_seconds"]=cfg->shelly.pollSeconds;
-   d["ams_humidity"]=hasPrintSnapshot?latestPrint.amsHumidity:-1;
-   d["ams_temperature_c"]=hasPrintSnapshot?latestPrint.amsTemperatureC:-1;
-   d["ams_ok"]=hasPrintSnapshot&&latestPrint.amsOk; d["ams_status"]=hasPrintSnapshot?latestPrint.amsStatus:"";
+   d["ams_humidity"]=hasShellySnapshot?latestShelly.humidity:(hasPrintSnapshot?latestPrint.amsHumidity:-1);
+   d["ams_temperature_c"]=hasShellySnapshot?latestShelly.temperatureC:(hasPrintSnapshot?latestPrint.amsTemperatureC:-1);
+   d["ams_ok"]=hasShellySnapshot?latestShelly.ok:(hasPrintSnapshot&&latestPrint.amsOk);
+   d["ams_status"]=hasShellySnapshot?latestShelly.status:(hasPrintSnapshot?latestPrint.amsStatus:"");
+   d["ams_http_code"]=hasShellySnapshot?latestShelly.lastHttpCode:0;
+   d["ams_online"]=hasShellySnapshot&&latestShelly.online;
    d["mqtt_enabled"]=cfg->mqtt.enabled;
    d["mqtt_configured"]=cfg->mqtt.enabled&&cfg->mqtt.host.length()>0;
    d["mqtt_connected"]=haMqttConnected();
@@ -566,6 +572,34 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
    d["token_stored"]=cfg->bambu.cloudToken.length()>0;d["applied"]=applyBambuSession!=nullptr;
    String s;serializeJson(d,s);server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",s);
  });
+ server.on("/api/shelly",HTTP_GET,[]{
+   JsonDocument d;
+   d["ok"]=hasShellySnapshot&&latestShelly.ok;
+   d["enabled"]=cfg&&cfg->shelly.enabled;
+   d["configured"]=cfg&&cfg->shelly.enabled&&cfg->shelly.server.length()>0&&cfg->shelly.authKey.length()>0;
+   d["server"]=cfg?cfg->shelly.server:"";
+   d["device_id"]=cfg?cfg->shelly.deviceId:"";
+   d["humidity"]=hasShellySnapshot?latestShelly.humidity:-1;
+   d["temperature_c"]=hasShellySnapshot?latestShelly.temperatureC:-1;
+   d["battery_percent"]=hasShellySnapshot?latestShelly.batteryPercent:-1;
+   d["online"]=hasShellySnapshot&&latestShelly.online;
+   d["status"]=hasShellySnapshot?latestShelly.status:"no sample";
+   d["http_code"]=hasShellySnapshot?latestShelly.lastHttpCode:0;
+   d["updated"]=hasShellySnapshot?latestShelly.updated:"";
+   d["age_ms"]=hasShellySnapshot&&latestShelly.receivedAtMs?millis()-latestShelly.receivedAtMs:0;
+   String s;serializeJson(d,s);server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",s);
+ });
+ auto handleShellyRefresh=[](){
+   if(!cfg||!cfg->shelly.enabled){server.send(409,"application/json","{\"ok\":false,\"error\":\"shelly disabled\"}");return;}
+   if(!requestShellyRefresh){server.send(503,"application/json","{\"ok\":false,\"error\":\"refresh unavailable\"}");return;}
+   bool ok=requestShellyRefresh();
+   JsonDocument d;d["ok"]=ok;d["humidity"]=hasShellySnapshot?latestShelly.humidity:-1;
+   d["temperature_c"]=hasShellySnapshot?latestShelly.temperatureC:-1;d["status"]=hasShellySnapshot?latestShelly.status:"";
+   d["http_code"]=hasShellySnapshot?latestShelly.lastHttpCode:0;d["online"]=hasShellySnapshot&&latestShelly.online;
+   String s;serializeJson(d,s);server.sendHeader("Cache-Control","no-store");server.send(ok?200:502,"application/json",s);
+ };
+ server.on("/api/shelly/refresh",HTTP_GET,handleShellyRefresh);
+ server.on("/api/shelly/refresh",HTTP_POST,handleShellyRefresh);
  server.on("/api/shelly/session",HTTP_POST,[]{
    if(!cfg){server.send(500,"application/json","{\"ok\":false,\"error\":\"config unavailable\"}");return;}
    String serverHost=server.arg("shelly_srv"); serverHost.trim();
@@ -711,6 +745,9 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
    String bambuCode=server.arg("bambu_code"); bambuCode.trim(); if(bambuCode.length())cfg->bambu.accessCode=bambuCode;
    cfg->shelly.enabled=server.hasArg("shelly_on");
    cfg->shelly.server=server.arg("shelly_srv"); cfg->shelly.server.trim();
+   if(cfg->shelly.server.startsWith("https://"))cfg->shelly.server.remove(0,8);
+   if(cfg->shelly.server.startsWith("http://"))cfg->shelly.server.remove(0,7);
+   while(cfg->shelly.server.endsWith("/"))cfg->shelly.server.remove(cfg->shelly.server.length()-1);
    cfg->shelly.deviceId=server.arg("shelly_id"); cfg->shelly.deviceId.trim();
    if(!cfg->shelly.deviceId.length())cfg->shelly.deviceId="XB137192906598743";
    cfg->shelly.mac=server.arg("shelly_mac"); cfg->shelly.mac.trim();
@@ -770,6 +807,10 @@ void webUpdateUsage(const UsageSnapshot &codex, const UsageSnapshot &cursor, con
   latestCursor = cursor;
   latestClaude = claude;
   hasUsageSnapshot = true;
+}
+void webUpdateShelly(const ShellyStatus &status) {
+  latestShelly = status;
+  hasShellySnapshot = true;
 }
 void webUpdatePrint(const BambuStatus &status) {
   latestPrint = status;

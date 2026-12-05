@@ -2,11 +2,14 @@
 #include "AppConfig.h"
 #include "providers/UsageProvider.h"
 #include "providers/BambuProvider.h"
+#include "providers/ShellyProvider.h"
 using UsageRefreshHandler = void (*)();
 using ViewChangeHandler = bool (*)(const char *screen);
 using BambuSessionHandler = void (*)();
 using ShellySessionHandler = void (*)();
-void webBegin(AppConfig &config, bool setupMode, UsageRefreshHandler refreshHandler, ViewChangeHandler viewHandler = nullptr, BambuSessionHandler sessionHandler = nullptr, ShellySessionHandler shellyHandler = nullptr);
+using ShellyRefreshHandler = bool (*)();
+void webBegin(AppConfig &config, bool setupMode, UsageRefreshHandler refreshHandler, ViewChangeHandler viewHandler = nullptr, BambuSessionHandler sessionHandler = nullptr, ShellySessionHandler shellyHandler = nullptr, ShellyRefreshHandler shellyRefresh = nullptr);
 void webLoop();
 void webUpdateUsage(const UsageSnapshot &codex, const UsageSnapshot &cursor, const UsageSnapshot &claude);
 void webUpdatePrint(const BambuStatus &status);
+void webUpdateShelly(const ShellyStatus &status);
