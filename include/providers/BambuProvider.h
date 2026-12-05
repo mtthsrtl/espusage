@@ -38,6 +38,9 @@ struct BambuStatus {
   float amsHumidity = -1;
   float amsTemperatureC = -1;
   String amsStatus;
+  // Optional local Shelly plug power (filled by main).
+  float printerPowerW = -1;
+  float dryerPowerW = -1;
 };
 
 class BambuClient {

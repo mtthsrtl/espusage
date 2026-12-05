@@ -88,6 +88,16 @@ bool loadConfig(AppConfig &c) {
   c.shelly.pollSeconds = constrain(prefs.getUShort("shelly_poll", 60), (uint16_t)15, (uint16_t)3600);
   if (c.shelly.okMax >= c.shelly.goodMax) c.shelly.goodMax = constrain((uint8_t)(c.shelly.okMax + 1), (uint8_t)1, (uint8_t)99);
   if (c.shelly.goodMax >= c.shelly.warnMax) c.shelly.warnMax = constrain((uint8_t)(c.shelly.goodMax + 1), (uint8_t)2, (uint8_t)100);
+  c.power.enabled = prefs.getBool("power_on", true);
+  c.power.printerHost = prefs.getString("power_a1_ip", "192.168.178.27");
+  if (!c.power.printerHost.length()) c.power.printerHost = "192.168.178.27";
+  c.power.printerId = prefs.getString("power_a1_id", "e465b8b149b4");
+  c.power.printerChannel = prefs.getUChar("power_a1_ch", 0);
+  c.power.dryerHost = prefs.getString("power_dry_ip", "192.168.178.197");
+  if (!c.power.dryerHost.length()) c.power.dryerHost = "192.168.178.197";
+  c.power.dryerId = prefs.getString("power_dry_id", "d0cf13c7fdc8");
+  c.power.dryerChannel = prefs.getUChar("power_dry_ch", 0);
+  c.power.pollSeconds = constrain(prefs.getUShort("power_poll", 15), (uint16_t)5, (uint16_t)600);
   prefs.end();
   if (uiConfigVersion < UI_CONFIG_VERSION && prefs.begin("espusage", false)) {
     prefs.remove("codex_evt_url");
@@ -160,6 +170,14 @@ bool saveConfig(const AppConfig &c) {
   prefs.putUChar("shelly_good", c.shelly.goodMax);
   prefs.putUChar("shelly_warn", c.shelly.warnMax);
   prefs.putUShort("shelly_poll", constrain(c.shelly.pollSeconds, (uint16_t)15, (uint16_t)3600));
+  prefs.putBool("power_on", c.power.enabled);
+  prefs.putString("power_a1_ip", c.power.printerHost.length() ? c.power.printerHost : "192.168.178.27");
+  prefs.putString("power_a1_id", c.power.printerId.length() ? c.power.printerId : "e465b8b149b4");
+  prefs.putUChar("power_a1_ch", c.power.printerChannel);
+  prefs.putString("power_dry_ip", c.power.dryerHost.length() ? c.power.dryerHost : "192.168.178.197");
+  prefs.putString("power_dry_id", c.power.dryerId.length() ? c.power.dryerId : "d0cf13c7fdc8");
+  prefs.putUChar("power_dry_ch", c.power.dryerChannel);
+  prefs.putUShort("power_poll", constrain(c.power.pollSeconds, (uint16_t)5, (uint16_t)600));
   prefs.putUChar("ui_ver", UI_CONFIG_VERSION);
   prefs.end();
   return true;

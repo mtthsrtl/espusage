@@ -45,6 +45,17 @@ struct ShellyConfig {
   uint16_t pollSeconds = 60;
 };
 
+struct ShellyPowerConfig {
+  bool enabled = true;
+  String printerHost = "192.168.178.27";
+  String printerId = "e465b8b149b4";
+  uint8_t printerChannel = 0;
+  String dryerHost = "192.168.178.197";
+  String dryerId = "d0cf13c7fdc8";
+  uint8_t dryerChannel = 0;
+  uint16_t pollSeconds = 15;
+};
+
 struct AppConfig {
   String wifiSsid;
   String wifiPassword;
@@ -57,6 +68,7 @@ struct AppConfig {
   BambuConfig bambu;
   MqttConfig mqtt;
   ShellyConfig shelly;
+  ShellyPowerConfig power;
   String tokenApiKey;
   bool codexCreditsFallback = false;
   uint8_t brightness = 85;

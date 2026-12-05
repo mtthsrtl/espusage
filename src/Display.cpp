@@ -73,6 +73,7 @@ static constexpr int PRINT_LINK_BAR_W = 4;
 static constexpr int PRINT_LINK_BAR_GAP = 3;
 static constexpr int PRINT_LINK_BAR_HEIGHTS[5] = {6, 9, 12, 15, 18};
 static lv_obj_t *printAmsHumidityLabel = nullptr, *printAmsTempLabel = nullptr, *printAmsBar = nullptr;
+static lv_obj_t *printPowerLabel = nullptr;
 static uint8_t printAmsOkMax = 32, printAmsGoodMax = 40, printAmsWarnMax = 45;
 static constexpr int PRINT_NOZZLE_BAR_X = 20, PRINT_NOZZLE_BAR_Y = 272, PRINT_NOZZLE_BAR_W = 200, PRINT_NOZZLE_BAR_H = 12;
 static constexpr int PRINT_NOZZLE_TEMP_MAX = 250;
@@ -586,6 +587,9 @@ static void buildPrintScreen(uint32_t bg) {
   lv_obj_align(printAmsTempLabel, LV_ALIGN_TOP_RIGHT, -20, 360);
   printAmsBar = makePrintBar(printScreen, 20, 400, 440, 22, 0x35D078);
   lv_bar_set_range(printAmsBar, 0, 100);
+
+  printPowerLabel = label(printScreen, "A1 --W  DRY --W", &lv_font_montserrat_12, C(0x6A7280));
+  lv_obj_set_pos(printPowerLabel, 20, 426);
 
   printWifiLabel = label(printScreen, "WIFI --", &lv_font_montserrat_12, C(0xA0A8B4));
   lv_obj_set_pos(printWifiLabel, 20, 448);
@@ -1150,6 +1154,15 @@ void displayUpdatePrint(const BambuStatus &status) {
       lv_obj_set_style_bg_color(printAmsBar, C(color), LV_PART_INDICATOR);
       lv_bar_set_value(printAmsBar, status.amsHumidity >= 0 ? humidity : 0, LV_ANIM_OFF);
     }
+  }
+  if (printPowerLabel) {
+    auto wattsText = [](float w) -> String {
+      if (w < 0) return "--";
+      if (w < 10.0f) return String(w, 1);
+      return String((int)lroundf(w));
+    };
+    String text = "A1 " + wattsText(status.printerPowerW) + "W  DRY " + wattsText(status.dryerPowerW) + "W";
+    lv_label_set_text(printPowerLabel, text.c_str());
   }
   if (printWifiLabel) {
     String wifi = "WIFI --";
