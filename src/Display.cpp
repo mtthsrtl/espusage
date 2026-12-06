@@ -62,8 +62,25 @@ static lv_obj_t *printStateLabel = nullptr, *printPercentLabel = nullptr, *print
 static lv_obj_t *printStageLabel = nullptr, *printLayerLabel = nullptr;
 static lv_obj_t *printNozzleLabel = nullptr, *printBedLabel = nullptr;
 static lv_obj_t *printSpeedLabel = nullptr, *printPartFanLabel = nullptr, *printAuxFanLabel = nullptr;
-static lv_obj_t *printPercentBar = nullptr, *printLayerBar = nullptr;
+static lv_obj_t *printPercentBar = nullptr, *printLayerBar = nullptr;  // legacy aliases → flow tracks
+static lv_obj_t *printProgressTrack = nullptr, *printProgressFill = nullptr, *printProgressFlow = nullptr;
+static lv_obj_t *printLayerTrack = nullptr, *printLayerFill = nullptr, *printLayerFlow = nullptr;
+static lv_obj_t *printProgressCapLabel = nullptr;
 static lv_obj_t *printNozzleBar = nullptr, *printBedBar = nullptr, *printNozzleTargetMarker = nullptr;
+static BambuStatus printAnimStatus;
+static bool printAnimHasStatus = false;
+static bool printAnimPrinting = false;
+static float printSmoothPct = 0.0f;
+static float printSmoothLayerPct = 0.0f;
+static int printReportedPct = -1;
+static int printReportedEtaMin = -1;
+static int printReportedLayer = -1;
+static int printReportedTotalLayers = -1;
+static uint32_t printReportMs = 0;
+static uint32_t printFlowPhaseMs = 0;
+static uint32_t printAnimLastMs = 0;
+static constexpr int PRINT_PROGRESS_X = 20, PRINT_PROGRESS_Y = 172, PRINT_PROGRESS_W = 440, PRINT_PROGRESS_H = 18;
+static constexpr int PRINT_LAYER_X = 20, PRINT_LAYER_Y = 228, PRINT_LAYER_W = 440, PRINT_LAYER_H = 14;
 static lv_obj_t *printPartFanBar = nullptr, *printAuxFanBar = nullptr;
 static lv_obj_t *printModeLabel = nullptr, *printNetworkLabel = nullptr;
 static lv_obj_t *printWifiLabel = nullptr, *printRefreshLabel = nullptr;
@@ -520,6 +537,182 @@ static lv_obj_t *makePrintBar(lv_obj_t *parent, int x, int y, int width, int hei
   return bar;
 }
 
+static void styleFlowTrack(lv_obj_t *track, int x, int y, int w, int h) {
+  lv_obj_set_size(track, w, h);
+  lv_obj_set_pos(track, x, y);
+  lv_obj_set_style_radius(track, 7, 0);
+  lv_obj_set_style_bg_color(track, C(0x1A222C), 0);
+  lv_obj_set_style_bg_opa(track, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(track, 0, 0);
+  lv_obj_set_style_pad_all(track, 0, 0);
+  lv_obj_set_style_clip_corner(track, true, 0);
+  lv_obj_clear_flag(track, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+}
+
+static void makeFlowProgress(lv_obj_t *parent, int x, int y, int w, int h, uint32_t color,
+                             lv_obj_t **trackOut, lv_obj_t **fillOut, lv_obj_t **flowOut) {
+  lv_obj_t *track = lv_obj_create(parent);
+  styleFlowTrack(track, x, y, w, h);
+  lv_obj_t *fill = lv_obj_create(track);
+  lv_obj_set_size(fill, 0, h);
+  lv_obj_set_pos(fill, 0, 0);
+  lv_obj_set_style_radius(fill, 7, 0);
+  lv_obj_set_style_bg_color(fill, C(color), 0);
+  lv_obj_set_style_bg_opa(fill, LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(fill, 0, 0);
+  lv_obj_set_style_pad_all(fill, 0, 0);
+  lv_obj_clear_flag(fill, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_t *flow = lv_obj_create(fill);
+  lv_obj_set_size(flow, 34, h);
+  lv_obj_set_pos(flow, -34, 0);
+  lv_obj_set_style_radius(flow, 7, 0);
+  lv_obj_set_style_bg_color(flow, C(0xE8FFF5), 0);
+  lv_obj_set_style_bg_opa(flow, LV_OPA_50, 0);
+  lv_obj_set_style_border_width(flow, 0, 0);
+  lv_obj_set_style_pad_all(flow, 0, 0);
+  lv_obj_clear_flag(flow, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_flag(flow, LV_OBJ_FLAG_HIDDEN);
+  *trackOut = track;
+  *fillOut = fill;
+  *flowOut = flow;
+}
+
+static void setFlowProgress(lv_obj_t *track, lv_obj_t *fill, lv_obj_t *flow, int trackW, int trackH,
+                            float percent, bool flowing, uint32_t color, uint32_t phaseMs) {
+  if (!track || !fill) return;
+  float pct = constrain(percent, 0.0f, 100.0f);
+  int fillW = (int)lroundf(trackW * pct / 100.0f);
+  if (fillW < 0) fillW = 0;
+  if (fillW > trackW) fillW = trackW;
+  lv_obj_set_width(fill, fillW);
+  lv_obj_set_style_bg_color(fill, C(color), 0);
+  if (!flow) return;
+  if (flowing && fillW > 20) {
+    lv_obj_clear_flag(flow, LV_OBJ_FLAG_HIDDEN);
+    const int flowW = min(34, fillW / 2);
+    lv_obj_set_size(flow, flowW, trackH);
+    // Sweep across the filled region (~1.6s loop).
+    int travel = max(1, fillW + flowW);
+    int x = (int)((phaseMs % 1600) * travel / 1600) - flowW;
+    lv_obj_set_pos(flow, x, 0);
+    uint8_t pulse = 40 + (uint8_t)((phaseMs / 40) % 40);
+    lv_obj_set_style_bg_opa(flow, pulse, 0);
+  } else {
+    lv_obj_add_flag(flow, LV_OBJ_FLAG_HIDDEN);
+  }
+}
+
+static float blendPrintProgress(const BambuStatus &status) {
+  float pct = status.percent >= 0 ? (float)status.percent : -1.0f;
+  float layerPct = -1.0f;
+  if (status.layer >= 0 && status.totalLayers > 0) {
+    // Mid-layer estimate: completed layers + half of current when only discrete layer index exists.
+    float layer = (float)status.layer;
+    float total = (float)status.totalLayers;
+    layerPct = constrain(100.0f * layer / total, 0.0f, 100.0f);
+    float floorPct = constrain(100.0f * max(0.0f, layer - 1.0f) / total, 0.0f, 100.0f);
+    if (pct >= 0) {
+      // Prefer mc_percent, but pull toward layer band so progress moves with layers too.
+      float hi = max(layerPct, pct);
+      float lo = min(floorPct, pct);
+      pct = constrain(0.62f * pct + 0.38f * layerPct, lo, hi);
+    } else {
+      pct = layerPct;
+    }
+  }
+  return pct;
+}
+
+static float layerProgressPercent(const BambuStatus &status) {
+  if (status.layer >= 0 && status.totalLayers > 0)
+    return constrain(100.0f * (float)status.layer / (float)status.totalLayers, 0.0f, 100.0f);
+  if (status.percent >= 0) return (float)constrain(status.percent, 0, 100);
+  return -1.0f;
+}
+
+static bool printStateIsActive(const String &state) {
+  return state == "RUNNING" || state == "PREPARE" || state == "PAUSE" || state == "SLICING";
+}
+
+static bool printStateIsPrinting(const String &state) {
+  return state == "RUNNING" || state == "PREPARE";
+}
+
+static void tickPrintProgressAnim() {
+  if (activeScreen != DisplayScreen::Print || !printAnimHasStatus) return;
+  uint32_t now = millis();
+  if (printAnimLastMs && (int32_t)(now - printAnimLastMs) < 40) return;
+  printAnimLastMs = now;
+
+  float targetPct = blendPrintProgress(printAnimStatus);
+  float targetLayer = layerProgressPercent(printAnimStatus);
+  if (targetPct < 0) targetPct = printSmoothPct;
+  if (targetLayer < 0) targetLayer = printSmoothLayerPct;
+
+  // Between MQTT frames, ease progress forward using remaining time while printing.
+  if (printAnimPrinting && printReportedPct >= 0 && printReportedEtaMin > 0) {
+    float elapsedMin = (now - printReportMs) / 60000.0f;
+    float rate = (100.0f - (float)printReportedPct) / (float)max(printReportedEtaMin, 1);
+    float crept = (float)printReportedPct + rate * elapsedMin;
+    // Don't race more than ~1.2pp ahead of last report before the next MQTT tick.
+    crept = min(crept, (float)printReportedPct + 1.2f);
+    if (printReportedLayer >= 0 && printReportedTotalLayers > 0) {
+      float layerCeil = 100.0f * (float)printReportedLayer / (float)printReportedTotalLayers;
+      crept = min(crept, layerCeil + 0.8f);
+    }
+    targetPct = max(targetPct, min(crept, 99.5f));
+  }
+
+  // Smooth toward target (critically damped-ish).
+  printSmoothPct += (targetPct - printSmoothPct) * 0.18f;
+  if (targetLayer >= 0) printSmoothLayerPct += (targetLayer - printSmoothLayerPct) * 0.18f;
+
+  uint32_t color = printAnimPrinting ? 0x35D078 : (printAnimStatus.state == "PAUSE" ? 0xF0A020 : 0x5B9BD5);
+  if (printAnimStatus.state == "FAILED") color = 0xE06C75;
+  printFlowPhaseMs = now;
+  setFlowProgress(printProgressTrack, printProgressFill, printProgressFlow,
+                  PRINT_PROGRESS_W, PRINT_PROGRESS_H, printSmoothPct, printAnimPrinting, color, now);
+  setFlowProgress(printLayerTrack, printLayerFill, printLayerFlow,
+                  PRINT_LAYER_W, PRINT_LAYER_H, printSmoothLayerPct,
+                  printAnimPrinting, 0x5B9BD5, now + 400);
+
+  if (printPercentLabel && printSmoothPct >= 0) {
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%.1f%%", printSmoothPct);
+    lv_label_set_text(printPercentLabel, buf);
+  }
+
+  if (printEtaLabel && printReportedEtaMin >= 0) {
+    int remSec = printReportedEtaMin * 60 - (int)((now - printReportMs) / 1000);
+    if (remSec < 0) remSec = 0;
+    if (!printAnimPrinting && printAnimStatus.state != "PAUSE") {
+      // Keep static ETA text from last update path for idle/finish.
+    } else {
+      int mins = remSec / 60, secs = remSec % 60;
+      String text;
+      if (mins < 60) text = "ETA " + String(mins) + "m " + String(secs) + "s";
+      else {
+        int hours = mins / 60;
+        mins = mins % 60;
+        text = "ETA " + String(hours) + "h " + String(mins) + "m";
+      }
+      if (printReportedLayer >= 0 && printReportedTotalLayers > 0)
+        text += " · L" + String(printReportedLayer) + "/" + String(printReportedTotalLayers);
+      lv_label_set_text(printEtaLabel, text.c_str());
+    }
+  }
+
+  if (printProgressCapLabel && printAnimPrinting) {
+    // Subtle caption pulse via layer hint.
+    if (printReportedLayer >= 0 && printReportedTotalLayers > 0) {
+      String cap = "PROGRESS · LAYER " + String(printReportedLayer) + "/" + String(printReportedTotalLayers);
+      lv_label_set_text(printProgressCapLabel, cap.c_str());
+    } else {
+      lv_label_set_text(printProgressCapLabel, "PROGRESS · PRINTING");
+    }
+  }
+}
+
 static void buildPrintScreen(uint32_t bg) {
   printScreen = lv_obj_create(nullptr);
   lv_obj_set_size(printScreen, 480, 480);
@@ -545,13 +738,17 @@ static void buildPrintScreen(uint32_t bg) {
   printSpeedLabel = label(printScreen, "SPEED --", &lv_font_montserrat_16, C(0xA0A8B4));
   lv_obj_align(printSpeedLabel, LV_ALIGN_TOP_RIGHT, -20, 116);
 
-  lv_obj_t *progressCap = label(printScreen, "PROGRESS", &lv_font_montserrat_14, C(0x929292));
-  lv_obj_set_pos(progressCap, 20, 150);
-  printPercentBar = makePrintBar(printScreen, 20, 172, 440, 18, 0x35D078);
+  printProgressCapLabel = label(printScreen, "PROGRESS", &lv_font_montserrat_14, C(0x929292));
+  lv_obj_set_pos(printProgressCapLabel, 20, 150);
+  makeFlowProgress(printScreen, PRINT_PROGRESS_X, PRINT_PROGRESS_Y, PRINT_PROGRESS_W, PRINT_PROGRESS_H, 0x35D078,
+                   &printProgressTrack, &printProgressFill, &printProgressFlow);
+  printPercentBar = printProgressTrack;
 
   printLayerLabel = label(printScreen, "LAYER -- / --", &lv_font_montserrat_16, C(0xF2F2F2));
   lv_obj_set_pos(printLayerLabel, 20, 204);
-  printLayerBar = makePrintBar(printScreen, 20, 228, 440, 14, 0x5B9BD5);
+  makeFlowProgress(printScreen, PRINT_LAYER_X, PRINT_LAYER_Y, PRINT_LAYER_W, PRINT_LAYER_H, 0x5B9BD5,
+                   &printLayerTrack, &printLayerFill, &printLayerFlow);
+  printLayerBar = printLayerTrack;
 
   // Nozzle / bed first (print-critical), AMS humidity lower on the screen.
   lv_obj_t *nozzleCap = label(printScreen, "NOZZLE", &lv_font_montserrat_12, C(0x929292));
@@ -1000,6 +1197,7 @@ void displayLoop() {
     touchToggleEvents++; touchLastEventMs = millis(); touchLastEvent = "view toggled";
     toggleView();
   }
+  tickPrintProgressAnim();
   if (millis() - lastStatusRefreshMs >= 1000) {
     lastStatusRefreshMs = millis();
     // Age/status labels only — avoid a forced full-screen refr_now every second
@@ -1067,7 +1265,7 @@ void displayUpdatePrint(const BambuStatus &status) {
   };
   auto etaText = [](int minutes) -> String {
     if (minutes < 0) return "ETA --";
-    if (minutes < 60) return "ETA " + String(minutes) + "m";
+    if (minutes < 60) return "ETA " + String(minutes) + "m 00s";
     int hours = minutes / 60, mins = minutes % 60;
     if (hours < 48) return "ETA " + String(hours) + "h " + String(mins) + "m";
     return "ETA " + String(hours / 24) + "d " + String(hours % 24) + "h";
@@ -1083,14 +1281,32 @@ void displayUpdatePrint(const BambuStatus &status) {
   else if (state == "PAUSE" || state == "SLICING") stateColor = 0xF0A020;
   else if (state == "FAILED" || state == "FINISH") stateColor = state == "FAILED" ? 0xE06C75 : 0x5B9BD5;
 
+  printAnimStatus = status;
+  printAnimHasStatus = true;
+  printAnimPrinting = printStateIsPrinting(state);
+  printReportedPct = status.percent;
+  printReportedEtaMin = status.remainingMinutes;
+  printReportedLayer = status.layer;
+  printReportedTotalLayers = status.totalLayers;
+  printReportMs = millis();
+  float blended = blendPrintProgress(status);
+  float layerPctF = layerProgressPercent(status);
+  if (blended >= 0) printSmoothPct = blended;
+  if (layerPctF >= 0) printSmoothLayerPct = layerPctF;
+
   if (printModeLabel) lv_label_set_text(printModeLabel, status.mode == "cloud" ? "CLOUD" : "LOCAL");
   if (printStateLabel) {
     lv_label_set_text(printStateLabel, state.c_str());
     lv_obj_set_style_text_color(printStateLabel, C(stateColor), 0);
   }
   if (printPercentLabel) {
-    String percent = status.percent >= 0 ? String(status.percent) + "%" : "--%";
-    lv_label_set_text(printPercentLabel, percent.c_str());
+    if (blended >= 0) {
+      char buf[16];
+      snprintf(buf, sizeof(buf), "%.1f%%", blended);
+      lv_label_set_text(printPercentLabel, buf);
+    } else {
+      lv_label_set_text(printPercentLabel, "--%");
+    }
   }
   if (printStageLabel) {
     String stageText = "WAITING";
@@ -1107,23 +1323,45 @@ void displayUpdatePrint(const BambuStatus &status) {
     lv_label_set_text(printStageLabel, stageText.c_str());
     lv_obj_set_style_text_color(printStageLabel, C(stateColor), 0);
   }
-  if (printEtaLabel) lv_label_set_text(printEtaLabel, etaText(status.remainingMinutes).c_str());
+  if (printEtaLabel) {
+    String eta = etaText(status.remainingMinutes);
+    if (printStateIsActive(state) && status.layer >= 0 && status.totalLayers > 0)
+      eta += " · L" + String(status.layer) + "/" + String(status.totalLayers);
+    lv_label_set_text(printEtaLabel, eta.c_str());
+  }
   if (printSpeedLabel) {
     String speed = status.speedPercent >= 0 ? ("SPEED " + String(status.speedPercent) + "%") : "SPEED --";
     lv_label_set_text(printSpeedLabel, speed.c_str());
   }
-  if (printPercentBar) lv_bar_set_value(printPercentBar, status.percent >= 0 ? constrain(status.percent, 0, 100) : 0, LV_ANIM_OFF);
+  if (printProgressCapLabel) {
+    if (printAnimPrinting && status.layer >= 0 && status.totalLayers > 0)
+      lv_label_set_text(printProgressCapLabel,
+                        ("PROGRESS · LAYER " + String(status.layer) + "/" + String(status.totalLayers)).c_str());
+    else if (printAnimPrinting)
+      lv_label_set_text(printProgressCapLabel, "PROGRESS · PRINTING");
+    else
+      lv_label_set_text(printProgressCapLabel, "PROGRESS");
+  }
+  {
+    uint32_t color = printAnimPrinting ? 0x35D078 : (state == "PAUSE" ? 0xF0A020 : 0x5B9BD5);
+    if (state == "FAILED") color = 0xE06C75;
+    setFlowProgress(printProgressTrack, printProgressFill, printProgressFlow,
+                    PRINT_PROGRESS_W, PRINT_PROGRESS_H, printSmoothPct, printAnimPrinting, color, millis());
+    setFlowProgress(printLayerTrack, printLayerFill, printLayerFlow,
+                    PRINT_LAYER_W, PRINT_LAYER_H, printSmoothLayerPct, printAnimPrinting, 0x5B9BD5, millis() + 400);
+  }
   if (printLayerLabel) {
     String layer = "LAYER -- / --";
-    if (status.layer >= 0 && status.totalLayers >= 0) layer = "LAYER " + String(status.layer) + " / " + String(status.totalLayers);
-    else if (status.layer >= 0) layer = "LAYER " + String(status.layer);
+    if (status.layer >= 0 && status.totalLayers >= 0) {
+      layer = "LAYER " + String(status.layer) + " / " + String(status.totalLayers);
+      if (status.totalLayers > 0) {
+        float lp = 100.0f * (float)status.layer / (float)status.totalLayers;
+        char buf[48];
+        snprintf(buf, sizeof(buf), "LAYER %d / %d  (%.1f%%)", status.layer, status.totalLayers, lp);
+        layer = buf;
+      }
+    } else if (status.layer >= 0) layer = "LAYER " + String(status.layer);
     lv_label_set_text(printLayerLabel, layer.c_str());
-  }
-  if (printLayerBar) {
-    int layerPct = 0;
-    if (status.layer >= 0 && status.totalLayers > 0) layerPct = constrain((status.layer * 100) / status.totalLayers, 0, 100);
-    else if (status.percent >= 0) layerPct = constrain(status.percent, 0, 100);
-    lv_bar_set_value(printLayerBar, layerPct, LV_ANIM_OFF);
   }
   if (printNozzleLabel) lv_label_set_text(printNozzleLabel, tempText(status.nozzleTemp, status.nozzleTarget).c_str());
   if (printBedLabel) lv_label_set_text(printBedLabel, tempText(status.bedTemp, status.bedTarget).c_str());
