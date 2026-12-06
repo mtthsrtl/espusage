@@ -28,6 +28,7 @@ static AppConfig config; static CodexProvider codex; static CursorProvider curso
 static UsageSnapshot cs,us,ls; static uint32_t lastPrintUiMs=0; static bool usageRefreshRequested=false;
 static bool cursorFetchInclude30m = true;
 static uint32_t lastCursorFetchMs = 0, lastCodexFetchMs = 0, lastClaudeFetchMs = 0;
+static uint32_t cursorFailBackoffUntilMs = 0;
 static uint8_t usageFetchRoundRobin = 0;
 static uint8_t forcedUsageMask = 0; // bit0 cursor, bit1 codex, bit2 claude
 static bool servicesReady = false;
@@ -391,6 +392,9 @@ static bool connectWifi(){
   }
   if(WiFi.status()==WL_CONNECTED){
     String ip=WiFi.localIP().toString();Serial.printf("[wifi][station] Connected. DHCP IP: %s, RSSI: %d dBm, channel: %d\n",ip.c_str(),WiFi.RSSI(),WiFi.channel());
+    // Pin public DNS — UniFi DHCP DNS was intermittently failing TLS (start_ssl_client -1).
+    WiFi.config(WiFi.localIP(), WiFi.gatewayIP(), WiFi.subnetMask(), IPAddress(1,1,1,1), IPAddress(8,8,8,8));
+    Serial.printf("[wifi][dns] %s / %s\n", WiFi.dnsIP(0).toString().c_str(), WiFi.dnsIP(1).toString().c_str());
     bool mdns=MDNS.begin(config.hostname);Serial.printf("[wifi] mDNS: http://%s.local/ (%s)\n",config.hostname.c_str(),mdns?"ready":"failed");
     configTime(0,0,"pool.ntp.org","time.cloudflare.com");setenv("TZ",DISPLAY_TIMEZONE,1);tzset();startupNetworkText=ip;startupNetworkConnected=true;return true;
   }else{
@@ -478,7 +482,9 @@ void loop(){
   }
   if (WiFi.status() == WL_CONNECTED) {
     const uint32_t interval = (uint32_t)config.refreshMinutes * 60000UL;
-    const bool dueCursor = (forcedUsageMask & 0x1) || !lastCursorFetchMs || millis() - lastCursorFetchMs > interval;
+    const bool cursorBackoffDone = !cursorFailBackoffUntilMs || (int32_t)(millis() - cursorFailBackoffUntilMs) >= 0;
+    const bool dueCursor = cursorBackoffDone &&
+                           ((forcedUsageMask & 0x1) || !lastCursorFetchMs || millis() - lastCursorFetchMs > interval);
     const bool dueCodex = (forcedUsageMask & 0x2) || !lastCodexFetchMs || millis() - lastCodexFetchMs > interval;
     const bool dueClaude = (forcedUsageMask & 0x4) || !lastClaudeFetchMs || millis() - lastClaudeFetchMs > interval;
     if (dueCursor || dueCodex || dueClaude) {
@@ -503,6 +509,13 @@ void loop(){
           else us = freshCursor;
           Serial.printf("[usage][cursor] %s (30m=%s)\n", us.status.c_str(), want30m ? "fetch" : "reuse");
           lastCursorFetchMs = millis();
+          // After transport refuse, skip Cursor for 3 minutes so TLS stalls don't freeze UI/touch.
+          if (!freshCursor.ok && (freshCursor.status.indexOf("transport") >= 0 || freshCursor.status.indexOf("refused") >= 0)) {
+            cursorFailBackoffUntilMs = millis() + 180000UL;
+            Serial.println("[usage][cursor] Backing off 3m after transport failure");
+          } else {
+            cursorFailBackoffUntilMs = 0;
+          }
           forcedUsageMask &= ~0x1;
           usageFetchRoundRobin = 1;
           afterProvider();
@@ -581,9 +594,10 @@ void loop(){
     bambu.loop();
     bambu.loop();
   } else {
+    // Keep printer MQTT draining even during usage HTTPS ticks.
     loopWatchTick("bambu-light");
     if (bambu.isActive()) {
-      for (uint8_t i = 0; i < 4; ++i) bambu.loop();
+      for (uint8_t i = 0; i < 10; ++i) bambu.loop();
     }
   }
   {

@@ -76,7 +76,8 @@ static bool request(const String &method, const String &url, const ProviderConfi
   (void)verifyTls;
   if (!url.startsWith("https://")) { error = "HTTPS required"; return false; }
   const char *label = requestLabel(url);
-  // Two attempts max: long retries previously starved the board into reboots.
+  // Prefer one quick fail on hard refuse; second try only for lost/timeout.
+  // Long retries previously starved the board into UI freezes / WDT soft stalls.
   const uint8_t maxAttempts = 2;
 
   // Heap-allocate the TLS client — stack-local WiFiClientSecure was a common
@@ -143,7 +144,9 @@ static bool request(const String &method, const String &url, const ProviderConfi
                     label, code, detail.c_str(), attempt, maxAttempts, (unsigned)ESP.getFreeHeap());
       http.end();
       secureClient->stop();
-      if (attempt < maxAttempts && isTransportError(code)) {
+      // Connection refused rarely recovers on the next millisecond — skip 2nd attempt.
+      const bool hardRefuse = (code == HTTPC_ERROR_CONNECTION_REFUSED);
+      if (attempt < maxAttempts && isTransportError(code) && !hardRefuse) {
         delay(150u * attempt);
         breathe();
         continue;
