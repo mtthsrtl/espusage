@@ -79,8 +79,8 @@ static int printReportedTotalLayers = -1;
 static uint32_t printReportMs = 0;
 static uint32_t printFlowPhaseMs = 0;
 static uint32_t printAnimLastMs = 0;
-static constexpr int PRINT_PROGRESS_X = 20, PRINT_PROGRESS_Y = 168, PRINT_PROGRESS_W = 440, PRINT_PROGRESS_H = 24;
-static constexpr int PRINT_LAYER_X = 20, PRINT_LAYER_Y = 228, PRINT_LAYER_W = 440, PRINT_LAYER_H = 16;
+static constexpr int PRINT_PROGRESS_X = 20, PRINT_PROGRESS_Y = 172, PRINT_PROGRESS_W = 440, PRINT_PROGRESS_H = 18;
+static constexpr int PRINT_LAYER_X = 20, PRINT_LAYER_Y = 228, PRINT_LAYER_W = 440, PRINT_LAYER_H = 14;
 static lv_obj_t *printPartFanBar = nullptr, *printAuxFanBar = nullptr;
 static lv_obj_t *printModeLabel = nullptr, *printNetworkLabel = nullptr;
 static lv_obj_t *printWifiLabel = nullptr, *printRefreshLabel = nullptr;
@@ -549,6 +549,14 @@ static void styleFlowTrack(lv_obj_t *track, int x, int y, int w, int h) {
   lv_obj_clear_flag(track, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 }
 
+static uint32_t lightenRgb(uint32_t color, uint8_t amount) {
+  auto bump = [&](uint32_t channel) -> uint32_t {
+    uint32_t v = channel + amount;
+    return v > 255u ? 255u : v;
+  };
+  return (bump((color >> 16) & 0xFF) << 16) | (bump((color >> 8) & 0xFF) << 8) | bump(color & 0xFF);
+}
+
 static void makeFlowProgress(lv_obj_t *parent, int x, int y, int w, int h, uint32_t color,
                              lv_obj_t **trackOut, lv_obj_t **fillOut, lv_obj_t **flowOut) {
   lv_obj_t *track = lv_obj_create(parent);
@@ -556,30 +564,28 @@ static void makeFlowProgress(lv_obj_t *parent, int x, int y, int w, int h, uint3
   lv_obj_t *fill = lv_obj_create(track);
   lv_obj_set_size(fill, 0, h);
   lv_obj_set_pos(fill, 0, 0);
-  lv_obj_set_style_radius(fill, 8, 0);
+  lv_obj_set_style_radius(fill, 7, 0);
   lv_obj_set_style_bg_color(fill, C(color), 0);
+  lv_obj_set_style_bg_grad_color(fill, C(lightenRgb(color, 48)), 0);
+  lv_obj_set_style_bg_grad_dir(fill, LV_GRAD_DIR_HOR, 0);
+  lv_obj_set_style_bg_main_stop(fill, 40, 0);
+  lv_obj_set_style_bg_grad_stop(fill, 255, 0);
   lv_obj_set_style_bg_opa(fill, LV_OPA_COVER, 0);
   lv_obj_set_style_border_width(fill, 0, 0);
   lv_obj_set_style_pad_all(fill, 0, 0);
-  lv_obj_set_style_clip_corner(fill, true, 0);
   lv_obj_clear_flag(fill, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 
-  // Soft trailing ghost (child 0) + bright leading sweep (child 1 / flowOut).
-  auto makeSweep = [&](int width, uint32_t tint, lv_opa_t opa) -> lv_obj_t * {
-    lv_obj_t *sweep = lv_obj_create(fill);
-    lv_obj_set_size(sweep, width, h);
-    lv_obj_set_pos(sweep, -width, 0);
-    lv_obj_set_style_radius(sweep, 8, 0);
-    lv_obj_set_style_bg_color(sweep, C(tint), 0);
-    lv_obj_set_style_bg_opa(sweep, opa, 0);
-    lv_obj_set_style_border_width(sweep, 0, 0);
-    lv_obj_set_style_pad_all(sweep, 0, 0);
-    lv_obj_clear_flag(sweep, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_flag(sweep, LV_OBJ_FLAG_HIDDEN);
-    return sweep;
-  };
-  makeSweep(72, 0x9CFFE0, LV_OPA_40);   // ghost
-  lv_obj_t *flow = makeSweep(56, 0xFFFFFF, LV_OPA_80);  // bright head
+  // Keep a tiny tip highlight for "alive" while printing — no big sweep.
+  lv_obj_t *flow = lv_obj_create(fill);
+  lv_obj_set_size(flow, 10, h);
+  lv_obj_set_pos(flow, -10, 0);
+  lv_obj_set_style_radius(flow, 7, 0);
+  lv_obj_set_style_bg_color(flow, C(0xFFFFFF), 0);
+  lv_obj_set_style_bg_opa(flow, LV_OPA_30, 0);
+  lv_obj_set_style_border_width(flow, 0, 0);
+  lv_obj_set_style_pad_all(flow, 0, 0);
+  lv_obj_clear_flag(flow, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_flag(flow, LV_OBJ_FLAG_HIDDEN);
 
   *trackOut = track;
   *fillOut = fill;
@@ -588,6 +594,7 @@ static void makeFlowProgress(lv_obj_t *parent, int x, int y, int w, int h, uint3
 
 static void setFlowProgress(lv_obj_t *track, lv_obj_t *fill, lv_obj_t *flow, int trackW, int trackH,
                             float percent, bool flowing, uint32_t color, uint32_t phaseMs) {
+  (void)phaseMs;
   if (!track || !fill) return;
   float pct = constrain(percent, 0.0f, 100.0f);
   int fillW = (int)lroundf(trackW * pct / 100.0f);
@@ -595,41 +602,19 @@ static void setFlowProgress(lv_obj_t *track, lv_obj_t *fill, lv_obj_t *flow, int
   if (fillW > trackW) fillW = trackW;
   lv_obj_set_width(fill, fillW);
   lv_obj_set_style_bg_color(fill, C(color), 0);
+  lv_obj_set_style_bg_grad_color(fill, C(lightenRgb(color, 48)), 0);
+  lv_obj_set_style_bg_grad_dir(fill, LV_GRAD_DIR_HOR, 0);
+  lv_obj_set_style_bg_main_stop(fill, 40, 0);
+  lv_obj_set_style_bg_grad_stop(fill, 255, 0);
+  lv_obj_set_style_bg_opa(fill, LV_OPA_COVER, 0);
 
-  lv_obj_t *ghost = lv_obj_get_child(fill, 0);
-  if (!flow) flow = lv_obj_get_child(fill, 1);
-
-  if (flowing && fillW > 24) {
-    // Faster, brighter sweep (~0.95s) so motion reads clearly at a glance.
-    const uint32_t period = 950;
-    const int headW = min(64, max(28, fillW / 3));
-    const int ghostW = min(88, max(40, fillW / 2));
-    int travel = max(1, fillW + headW);
-    int x = (int)((phaseMs % period) * travel / period) - headW;
-
-    // Fill breathes slightly while printing.
-    uint8_t fillPulse = 220 + (uint8_t)((phaseMs / 30) % 35);
-    lv_obj_set_style_bg_opa(fill, fillPulse, 0);
-
-    if (ghost) {
-      lv_obj_clear_flag(ghost, LV_OBJ_FLAG_HIDDEN);
-      lv_obj_set_size(ghost, ghostW, trackH);
-      lv_obj_set_pos(ghost, x - ghostW / 3, 0);
-      uint8_t gOpa = 50 + (uint8_t)((phaseMs / 25) % 55);
-      lv_obj_set_style_bg_opa(ghost, gOpa, 0);
-    }
-    if (flow) {
-      lv_obj_clear_flag(flow, LV_OBJ_FLAG_HIDDEN);
-      lv_obj_set_size(flow, headW, trackH);
-      lv_obj_set_pos(flow, x, 0);
-      uint8_t hOpa = 140 + (uint8_t)((phaseMs / 18) % 90);
-      lv_obj_set_style_bg_opa(flow, hOpa, 0);
-      lv_obj_set_style_bg_color(flow, C(0xFFFFFF), 0);
-    }
-  } else {
-    lv_obj_set_style_bg_opa(fill, LV_OPA_COVER, 0);
-    if (ghost) lv_obj_add_flag(ghost, LV_OBJ_FLAG_HIDDEN);
-    if (flow) lv_obj_add_flag(flow, LV_OBJ_FLAG_HIDDEN);
+  if (flow && flowing && fillW > 12) {
+    lv_obj_clear_flag(flow, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_size(flow, 10, trackH);
+    lv_obj_set_pos(flow, max(0, fillW - 10), 0);
+    lv_obj_set_style_bg_opa(flow, LV_OPA_30, 0);
+  } else if (flow) {
+    lv_obj_add_flag(flow, LV_OBJ_FLAG_HIDDEN);
   }
 }
 
@@ -694,9 +679,9 @@ static void tickPrintProgressAnim() {
     targetPct = max(targetPct, min(crept, 99.5f));
   }
 
-  // Smooth toward target (critically damped-ish).
-  printSmoothPct += (targetPct - printSmoothPct) * 0.18f;
-  if (targetLayer >= 0) printSmoothLayerPct += (targetLayer - printSmoothLayerPct) * 0.18f;
+  // Snappy ease — previous 0.18 felt sluggish on the panel.
+  printSmoothPct += (targetPct - printSmoothPct) * 0.45f;
+  if (targetLayer >= 0) printSmoothLayerPct += (targetLayer - printSmoothLayerPct) * 0.45f;
 
   uint32_t color = printAnimPrinting ? 0x35D078 : (printAnimStatus.state == "PAUSE" ? 0xF0A020 : 0x5B9BD5);
   if (printAnimStatus.state == "FAILED") color = 0xE06C75;
