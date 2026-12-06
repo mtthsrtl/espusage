@@ -130,15 +130,10 @@ bool ShellyClient::fetch(bool verifyTls) {
       httpDiagRecord("shelly", -1, latest.status);
       return false;
     }
-    WiFiClientSecure *client = new WiFiClientSecure();
-    if (!client) {
-      latest.ok = false;
-      latest.status = "TLS alloc failed";
-      latest.lastHttpCode = -1;
-      return false;
-    }
-    client->setInsecure();
-    client->setHandshakeTimeout(6);
+    // Stack client (heap+delete after http.end previously panicked InstrFetchProhibited).
+    WiFiClientSecure client;
+    client.setInsecure();
+    client.setHandshakeTimeout(6);
     HTTPClient http;
     // Keep Shelly short so Bambu MQTT is not starved on the print screen.
     http.setConnectTimeout(4000);
@@ -150,16 +145,15 @@ bool ShellyClient::fetch(bool verifyTls) {
     bool okBegin = false;
     if (strcmp(method, "GET") == 0) {
       url += "?" + query;
-      okBegin = http.begin(*client, url);
+      okBegin = http.begin(client, url);
     } else {
-      okBegin = http.begin(*client, url);
+      okBegin = http.begin(client, url);
     }
     if (!okBegin) {
       latest.ok = false;
       latest.status = "http begin failed";
       latest.lastHttpCode = -1;
       httpDiagRecord("shelly", -1, latest.status);
-      delete client;
       return false;
     }
 
@@ -173,8 +167,6 @@ bool ShellyClient::fetch(bool verifyTls) {
     }
     String payload = (code > 0) ? http.getString() : String();
     http.end();
-    client->stop();
-    delete client;
     loopWatchPump();
     httpDiagRecord("shelly", code, payload.length() ? payload.substring(0, 96) : String(code));
 
