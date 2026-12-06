@@ -445,6 +445,7 @@ void setup(){
   Serial.printf("[config][nvs] refresh=%umin, auto_reboot=%s/%uh\n",config.refreshMinutes,config.automaticRebootEnabled?"on":"off",config.automaticRebootHours);
   bool connected=connectWifi();
   displayBegin(config);
+  displaySetViewHandler([](const char *screen) { return handleViewChange(screen); });
   displaySetBrightness(config.brightness);
   displaySetNetwork(startupNetworkText,startupNetworkConnected);
   us.provider="Cursor"; us.status="loading";

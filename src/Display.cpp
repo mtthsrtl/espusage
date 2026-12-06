@@ -309,12 +309,14 @@ static void readTouch(lv_indev_drv_t *, lv_indev_data_t *data) {
   if (!touchPressed && touchWasPressed) {
     uint32_t duration = now - touchDownMs;
     touchUpEvents++; touchLastEventMs = now; touchLastEvent = "up";
-    if (!touchWakeOnlyGesture) {
+    const bool validTap = !touchWakeOnlyGesture && duration >= 35 && duration <= 650;
+    if (validTap) {
       touchPendingToggle = true; touchTapEvents++; touchLastEvent = "toggle queued";
     }
     Serial.printf("[touch][gesture] up x=%d y=%d, duration=%lums -> %s\n",
                   touchX, touchY, (unsigned long)duration,
-                  touchWakeOnlyGesture ? "wake only" : "toggle queued");
+                  touchWakeOnlyGesture ? "wake only"
+                                       : (validTap ? "toggle queued" : "ignored"));
     touchWakeOnlyGesture = false;
   }
   data->state = touchPressed && !touchWakeOnlyGesture ? LV_INDEV_STATE_PR : LV_INDEV_STATE_REL;
@@ -625,11 +627,22 @@ static void buildPrintScreen(uint32_t bg) {
   lv_obj_align(printRefreshLabel, LV_ALIGN_BOTTOM_RIGHT, -20, -16);
 }
 
+static DisplayViewHandler viewHandler = nullptr;
+
+void displaySetViewHandler(DisplayViewHandler handler) {
+  viewHandler = handler;
+}
+
 static void toggleView() {
-  if (activeScreen != DisplayScreen::Usage) return;
-  availableView = !availableView;
-  Serial.printf("[touch][gesture] tap -> view=%s\n", availableView ? "remaining" : "used");
-  renderAll();
+  // Short tap switches AI usage <-> Bambu print. Used/remaining stays in the web UI.
+  if (!viewHandler) {
+    Serial.println("[touch][gesture] tap ignored (no view handler)");
+    return;
+  }
+  bool ok = viewHandler("toggle");
+  Serial.printf("[touch][gesture] tap -> screen toggle %s (now=%s)\n",
+                ok ? "ok" : "failed",
+                displayGetScreen() == DisplayScreen::Print ? "print" : "usage");
 }
 
 bool displaySetRemainingView(bool remaining) {

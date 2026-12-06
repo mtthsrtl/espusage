@@ -39,7 +39,10 @@ struct TouchDiagnostics {
   bool remainingView;
 };
 
+using DisplayViewHandler = bool (*)(const char *screen);
+
 void displayBegin(const AppConfig &config);
+void displaySetViewHandler(DisplayViewHandler handler);
 void displayLoop();
 void displaySetBrightness(uint8_t value);
 bool displayTogglePower();

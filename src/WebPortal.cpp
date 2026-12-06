@@ -159,80 +159,287 @@ static String formatHtmlColor(uint32_t color) {
 }
 
 static const char OTA_SUCCESS_PAGE[] PROGMEM = R"HTML(
-<!doctype html><html><head><meta name=viewport content="width=device-width,initial-scale=1"><title>ESP Usage update</title>
-<style>:root{color-scheme:dark}body{font:16px system-ui;background:#090c11;color:#edf2f7;max-width:620px;margin:40px auto;padding:20px}main{background:#131820;border:1px solid #2a323d;border-radius:16px;padding:24px}p{color:#aeb8c4;line-height:1.55}a{display:inline-block;margin-top:12px;padding:12px 18px;border-radius:9px;background:#10a37f;color:#fff;text-decoration:none;font-weight:700}</style></head>
-<body><main><h1>Firmware update complete</h1><p>ESP Usage is restarting. Wait a few seconds, then return to the web UI.</p><a href="/">Back to ESP Usage</a></main></body></html>
+<!doctype html><html lang=de><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Update fertig</title>
+<style>:root{color-scheme:dark}body{margin:0;min-height:100vh;display:grid;place-items:center;font:16px/1.5 "Segoe UI",system-ui,sans-serif;background:radial-gradient(1200px 600px at 10% -10%,#1a3d36 0%,#0b0f14 55%);color:#e8eef5}main{width:min(520px,92vw);background:#12171f;border:1px solid #2a3442;border-radius:18px;padding:28px;box-shadow:0 20px 50px #0008}h1{margin:0 0 8px;font-size:1.45rem}p{margin:0;color:#9aa7b8}a{display:inline-block;margin-top:18px;padding:12px 18px;border-radius:10px;background:#1fb28a;color:#04150f;text-decoration:none;font-weight:700}</style></head>
+<body><main><h1>Firmware installiert</h1><p>ESP Usage startet neu. Warte ein paar Sekunden, dann zurück zur Oberfläche.</p><a href=/>Zur Web-Oberfläche</a></main></body></html>
 )HTML";
 
 static const char OTA_FAILURE_PAGE[] PROGMEM = R"HTML(
-<!doctype html><html><head><meta name=viewport content="width=device-width,initial-scale=1"><title>ESP Usage update</title>
-<style>:root{color-scheme:dark}body{font:16px system-ui;background:#090c11;color:#edf2f7;max-width:620px;margin:40px auto;padding:20px}main{background:#131820;border:1px solid #2a323d;border-radius:16px;padding:24px}p{color:#f2b8b5;line-height:1.55}a{display:inline-block;margin-top:12px;padding:12px 18px;border-radius:9px;background:#263241;color:#fff;text-decoration:none;font-weight:700}</style></head>
-<body><main><h1>Firmware update failed</h1><p>The firmware could not be installed. The current firmware remains active.</p><a href="/">Back to ESP Usage</a></main></body></html>
+<!doctype html><html lang=de><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Update fehlgeschlagen</title>
+<style>:root{color-scheme:dark}body{margin:0;min-height:100vh;display:grid;place-items:center;font:16px/1.5 "Segoe UI",system-ui,sans-serif;background:#0b0f14;color:#e8eef5}main{width:min(520px,92vw);background:#12171f;border:1px solid #2a3442;border-radius:18px;padding:28px}h1{margin:0 0 8px;font-size:1.45rem}p{margin:0;color:#f0b4b0}a{display:inline-block;margin-top:18px;padding:12px 18px;border-radius:10px;background:#243041;color:#fff;text-decoration:none;font-weight:700}</style></head>
+<body><main><h1>Update fehlgeschlagen</h1><p>Die Firmware konnte nicht geschrieben werden. Die bisherige Version bleibt aktiv.</p><a href=/>Zurück</a></main></body></html>
 )HTML";
 
 static const char CONFIG_SUCCESS_PAGE[] PROGMEM = R"HTML(
-<!doctype html><html><head><meta name=viewport content="width=device-width,initial-scale=1"><title>ESP Usage settings</title>
-<style>:root{color-scheme:dark}body{font:16px system-ui;background:#090c11;color:#edf2f7;max-width:620px;margin:40px auto;padding:20px}main{background:#131820;border:1px solid #2a323d;border-radius:16px;padding:24px}p{color:#aeb8c4;line-height:1.55}a{display:inline-block;margin-top:12px;padding:12px 18px;border-radius:9px;background:#10a37f;color:#fff;text-decoration:none;font-weight:700}</style></head>
-<body><main><h1>Settings saved</h1><p>ESP Usage is restarting. Wait a few seconds, then return to the web UI.</p><a href="/">Back to ESP Usage</a></main></body></html>
+<!doctype html><html lang=de><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Gespeichert</title>
+<style>:root{color-scheme:dark}body{margin:0;min-height:100vh;display:grid;place-items:center;font:16px/1.5 "Segoe UI",system-ui,sans-serif;background:radial-gradient(1000px 500px at 90% 0%,#24324a 0%,#0b0f14 50%);color:#e8eef5}main{width:min(520px,92vw);background:#12171f;border:1px solid #2a3442;border-radius:18px;padding:28px}h1{margin:0 0 8px;font-size:1.45rem}p{margin:0;color:#9aa7b8}a{display:inline-block;margin-top:18px;padding:12px 18px;border-radius:10px;background:#1fb28a;color:#04150f;text-decoration:none;font-weight:700}</style></head>
+<body><main><h1>Einstellungen gespeichert</h1><p>ESP Usage startet neu und übernimmt die Werte aus dem NVS.</p><a href=/>Zur Web-Oberfläche</a></main></body></html>
 )HTML";
 
 static const char PAGE[] PROGMEM=R"HTML(
-<!doctype html><html><head><meta name=viewport content="width=device-width,initial-scale=1"><title>ESP Usage</title>
+<!doctype html><html lang=de><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>ESP Usage</title>
 <style>
-  :root{color-scheme:dark}*{box-sizing:border-box}body{font:15px system-ui;background:#090c11;color:#edf2f7;max-width:920px;margin:30px auto;padding:18px}section{background:#131820;border:1px solid #2a323d;border-radius:16px;padding:20px;margin:14px 0}h1{font-size:26px;margin-bottom:6px}h2{font-size:18px}p{color:#aeb8c4;line-height:1.5}label{display:block;color:#aeb8c4;margin:12px 0 5px}input,select{width:100%;padding:12px;border-radius:9px;border:1px solid #354153;background:#0d1117;color:#fff}select[multiple]{min-height:190px;padding:6px}select[multiple] option{padding:9px;border-radius:6px}input[type=checkbox]{width:auto}button,.button{display:inline-block;padding:12px 18px;border:0;border-radius:9px;background:#10a37f;color:#fff;font-weight:700;margin-top:16px;cursor:pointer;text-decoration:none}button.secondary,.button.secondary{background:#263241}button.danger{background:#2a323d;color:#f2b8b5}.row{display:flex;gap:10px;align-items:end}.row>div{flex:1}.grid,.settings-grid,.utility-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.settings-grid,.utility-grid{align-items:start}.msg{min-height:20px;color:#72d7b5}.warn{color:#f4a62a}.command{background:#090c11;border:1px solid #2a323d;border-radius:8px;color:#c9d5e3;font:12px ui-monospace,Consolas,monospace;line-height:1.5;overflow:auto;padding:10px;white-space:pre-wrap;user-select:all}.usage-card{background:#0d1117;border:1px solid #2a323d;border-radius:11px;padding:14px}.usage-card h3{margin:0 0 8px}.usage-main{font-size:20px;color:#fff;margin:4px 0}.usage-detail{white-space:pre-line;color:#aeb8c4;line-height:1.55;min-height:92px}.mini{height:36px;display:flex;gap:5px;align-items:end;margin:12px 0 5px}.mini span{display:block;flex:1;min-height:2px;background:#35d078;border-radius:2px 2px 0 0}.usage-card.codex .mini span{background:#8295a8}.partial{color:#f4a62a}.diag{background:#0d1117;border:1px solid #2a323d;border-radius:11px;padding:14px;white-space:pre-wrap;color:#aeb8c4;line-height:1.55;overflow:auto}.ok{color:#72d7b5}.bad{color:#f4a62a}.nav{display:flex;gap:8px;flex-wrap:wrap;margin:20px 0}.nav a{padding:10px 14px;border-radius:9px;background:#171d26;color:#aeb8c4;text-decoration:none}.nav a.active{background:#263241;color:#fff}.switch{display:flex;align-items:center;gap:12px}.switch input{appearance:none;width:46px;height:26px;padding:0;border:0;border-radius:20px;background:#354153;position:relative}.switch input:after{content:'';position:absolute;width:20px;height:20px;left:3px;top:3px;border-radius:50%;background:#fff;transition:.2s}.switch input:checked{background:#10a37f}.switch input:checked:after{transform:translateX(20px)}body:not(.page-wifi)>body,body:not(.page-wifi){}.save-bar{position:sticky;bottom:12px;z-index:5;background:#131820;border:1px solid #2a323d;border-radius:16px;padding:16px 20px;margin:18px 0;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}.save-bar p{margin:0;color:#aeb8c4}.save-bar button{margin-top:0}
+:root{color-scheme:dark;--bg:#0b0f14;--panel:#12171f;--line:#2a3442;--text:#e8eef5;--muted:#9aa7b8;--accent:#1fb28a;--accent2:#3d8bfd;--warn:#e3a23a;--danger:#e36d6d;--field:#0d1219}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 "Segoe UI",system-ui,sans-serif;background:radial-gradient(900px 420px at 0% 0%,#16352f 0%,var(--bg) 48%),var(--bg);color:var(--text)}
+.wrap{max-width:960px;margin:0 auto;padding:22px 16px 48px}
+.hero{display:flex;justify-content:space-between;gap:16px;align-items:flex-end;flex-wrap:wrap;margin-bottom:8px}
+.hero h1{margin:0;font-size:1.7rem;letter-spacing:-.02em}.hero .ver{color:var(--muted);font-size:.92rem}
+#intro{margin:6px 0 16px;color:var(--muted);max-width:62ch}
+.nav{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 18px}.nav a{padding:10px 14px;border-radius:999px;background:#171d26;color:var(--muted);text-decoration:none;border:1px solid transparent}.nav a.active{background:#1c2734;color:#fff;border-color:#344456}
+section,.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px 18px 16px;margin:0 0 14px}
+h2{margin:0 0 6px;font-size:1.12rem}h3{margin:18px 0 8px;font-size:1rem;color:#c9d4e1}
+.lead,.hint{color:var(--muted);margin:0 0 12px;font-size:.92rem}.hint{margin:4px 0 10px}
+.warn{color:var(--warn)}.ok{color:var(--accent)}.bad{color:var(--danger)}
+label{display:block;margin:12px 0 5px;color:#c5d0dc;font-weight:600}
+label.switch,label.check{display:flex;align-items:center;gap:12px;font-weight:600;margin:10px 0}
+label.check input{width:auto}
+input,select,textarea{width:100%;padding:11px 12px;border-radius:10px;border:1px solid #354153;background:var(--field);color:#fff}
+input[type=checkbox]{width:auto}input[type=color]{padding:6px;height:44px}
+.row{display:flex;gap:12px}.row>div{flex:1}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.command{background:#090d12;border:1px solid var(--line);border-radius:10px;color:#c9d5e3;font:12px ui-monospace,Consolas,monospace;line-height:1.5;overflow:auto;padding:10px;white-space:pre-wrap;user-select:all;margin:8px 0 4px}
+button,.button{display:inline-block;padding:11px 16px;border:0;border-radius:10px;background:var(--accent);color:#04150f;font-weight:700;margin-top:12px;cursor:pointer;text-decoration:none}
+button.secondary,.button.secondary{background:#243041;color:#fff}button.danger{background:#2a323d;color:#f2b8b5}
+.switch input{appearance:none;width:46px;height:26px;padding:0;border:0;border-radius:20px;background:#354153;position:relative;flex:0 0 auto}
+.switch input:after{content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;border-radius:50%;background:#fff;transition:.2s}
+.switch input:checked{background:var(--accent)}.switch input:checked:after{transform:translateX(20px)}
+.save-bar{position:sticky;bottom:12px;z-index:5;background:#12171fe6;backdrop-filter:blur(8px);border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin:18px 0 0;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.save-bar p{margin:0;color:var(--muted);max-width:48ch}.save-bar button{margin-top:0}
+.usage-card{background:var(--field);border:1px solid var(--line);border-radius:12px;padding:14px}.usage-card h3{margin:0 0 8px}.usage-main{font-size:1.15rem;margin:4px 0}.usage-detail{white-space:pre-line;color:var(--muted);line-height:1.55;min-height:92px}
+.mini{height:36px;display:flex;gap:5px;align-items:end;margin:12px 0 5px}.mini span{display:block;flex:1;min-height:2px;background:var(--accent);border-radius:2px 2px 0 0}.usage-card.codex .mini span{background:#8295a8}
+.diag{background:var(--field);border:1px solid var(--line);border-radius:12px;padding:14px;white-space:pre-wrap;color:var(--muted);line-height:1.55;overflow:auto}
+.msg{min-height:20px;color:var(--accent)}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:#1a222d;color:var(--muted);font-size:.82rem;margin-bottom:8px}
 body .panel{display:none}
 body.page-general .panel-general,body.page-display .panel-display,body.page-shelly .panel-shelly,body.page-wifi .panel-wifi,body.page-debug .panel-debug{display:block}
-body.page-general .settings-grid,body.page-display .settings-grid,body.page-shelly .settings-grid{display:grid}
 body.page-wifi form,body.page-debug form,body.page-wifi .save-bar,body.page-debug .save-bar{display:none}
 .setup .advanced,.setup form,.setup .nav,.setup .save-bar{display:none}.setup .panel-wifi{display:block!important}
-@media(max-width:760px){.grid,.settings-grid,.utility-grid{display:block}.row{display:block}.usage-card{margin:10px 0}.save-bar{position:static}}
-</style></head><body><h1>ESP Usage</h1><p id=intro>Configure the device on your local network.</p><nav class=nav><a href=/ data-page=general>General</a><a href=/display data-page=display>Display</a><a href=/shelly data-page=shelly>Shelly</a><a href=/wifi data-page=wifi>WiFi</a><a href=/debug data-page=debug>Debug</a></nav>
-<section class="panel panel-wifi"><h2>Settings / WiFi</h2><p>Choose a detected network, enter its password, then save. Credentials are stored only in ESP32 NVS.</p>
-<div class=row><div><label for=networks>Available networks</label><select id=networks><option value="">Scan for networks...</option></select></div><button class=secondary type=button onclick=scan()>Scan again</button></div>
-<label for=manual>SSID (or enter a hidden network)</label><input id=manual maxlength=32 autocomplete=off>
-<label for=wifi_pw>WiFi password</label><input id=wifi_pw type=password maxlength=64 autocomplete=new-password>
-<button type=button onclick=saveWifi()>Save WiFi &amp; restart</button> <button class=danger type=button onclick=resetWifi()>Delete WiFi configuration</button><p class=msg id=wifiMsg></p></section>
-<div class="advanced panel panel-debug"><section><h2>Live usage</h2><p>Current provider values and activity for the last 30 minutes. This view contains no access tokens or account identifiers. When Codex and Claude are both configured, the physical display rotates between them every 5 seconds.</p><div class=grid><div class=usage-card><h3>Cursor</h3><div class=usage-main id=cursorMain>Waiting...</div><div class=mini id=cursorChart></div><div class=usage-detail id=cursorDetail></div></div><div class="usage-card codex"><h3>Codex</h3><div class=usage-main id=codexMain>Waiting...</div><div class=mini id=codexChart></div><div class=usage-detail id=codexDetail></div></div><div class="usage-card codex"><h3>Claude</h3><div class=usage-main id=claudeMain>Waiting...</div><div class=mini id=claudeChart></div><div class=usage-detail id=claudeDetail></div></div></div></section></div>
-  <form method=post action=/api/config><div class=settings-grid><section class="panel panel-general"><h2>Codex</h2><p class=warn>Codex limit usage uses the current Codex account endpoint. The local access token still expires and must be synced again when authentication fails.</p><label><input type=checkbox name=codex_on> Enabled</label><label class=switch><input type=checkbox name=codex_credits_fallback><span>Show credit balance when a limit is exhausted</span></label><p>An exhausted 5-hour or weekly row switches to credits and automatically returns after its limit resets.</p><label>Codex access_token (empty keeps current)</label><input type=password name=codex_tok autocomplete=new-password><p>PowerShell: copy the local Codex access token:</p><pre class=command>(Get-Content "$env:USERPROFILE\.codex\auth.json" -Raw | ConvertFrom-Json).tokens.access_token | Set-Clipboard</pre><label>ChatGPT account_id, optional (empty keeps current)</label><input type=password name=codex_acct autocomplete=off><p>PowerShell: copy the matching account ID:</p><pre class=command>(Get-Content "$env:USERPROFILE\.codex\auth.json" -Raw | ConvertFrom-Json).tokens.account_id | Set-Clipboard</pre><label>Token webhook API key (empty keeps current)</label><input type=password name=token_api_key autocomplete=new-password minlength=12><p>Required by <code>POST /api/tokens</code>. One-shot PC sync: <code>powershell -File tools\sync-tokens.ps1</code> (Codex+Cursor+Claude). Diagnose: <code>GET /api/diagnostics</code>.</p><label>Custom limit adapter URL (empty uses Codex app token)</label><input name=codex_url></section>
-  <section class="panel panel-general"><h2>Claude</h2><p class=warn>claude.ai browser sessionKey cookies are blocked by Cloudflare outside Chrome/Edge (HTTP 403). Use a Claude Code OAuth access token (<code>sk-ant-oat...</code>) instead.</p><label><input type=checkbox name=claude_on> Enabled</label>
-  <p><button class=secondary type=button onclick=claudeGoogleLogin()>Open Claude Code login</button></p>
-  <p id=claudeLoginMsg class=msg></p>
-  <label>Claude Code OAuth access token (empty keeps current)</label><input type=password name=claude_tok autocomplete=new-password>
-  <p>PowerShell helper (refreshes <code>%USERPROFILE%\.claude\.credentials.json</code> and pushes the token):</p>
-  <pre class=command>.\tools\sync-tokens.ps1</pre>
-  <p>First-time Claude OAuth only: <code>.\tools\claude-google-login.ps1</code></p>
-  <p>If refresh fails: open Claude Code, complete Google login once, then re-run the helper.</p>
-  <p>When Codex and Claude are both enabled with credentials, the display panel rotates every 5 seconds.</p></section>
-  <section class="panel panel-general"><h2>Cursor personal</h2><p class=warn>Unofficial read-only dashboard API; may change.</p><label><input type=checkbox name=cursor_on> Enabled</label><label>Usage URL</label><input name=cursor_url value="https://cursor.com/api/usage-summary"><label>Cursor access token (empty keeps current)</label><input type=password name=cursor_tok autocomplete=new-password><p>PowerShell (uses Python included on this computer):</p><pre class=command>python -c 'import os,sqlite3; db=os.path.join(os.environ["APPDATA"],r"Cursor\User\globalStorage\state.vscdb"); print(sqlite3.connect(db).execute("SELECT value FROM ItemTable WHERE key=''cursorAuth/accessToken''").fetchone()[0])' | Set-Clipboard</pre><p>Treat copied tokens as account credentials and use them only on a trusted network.</p></section>
-  <section class="panel panel-general"><h2>Bambu Lab A1</h2><p class=warn>Cloudflare often blocks direct ESP login. Prefer PC login script <code>tools/bambu-cloud-login.ps1</code>, which pushes the cloud session to this device. Printer MQTT and AMS stay warm in the background so switching screens is instant.</p><label><input type=checkbox name=bambu_on> Enable print screen</label><label>Connection mode</label><select name=bambu_mode><option value=cloud>Bambu Cloud</option><option value=local>Local MQTT (LAN Only)</option></select><label>Cloud region</label><select name=bambu_region><option value=global>Global</option><option value=cn>China</option></select><label>Bambu account email</label><input name=bambu_acct type=email autocomplete=username placeholder="you@example.com"><label>Bambu password (empty keeps current; ESP login may be blocked)</label><input type=password name=bambu_pw autocomplete=current-password><label>Email verification code (only if Bambu asks)</label><input name=bambu_vcode autocomplete=one-time-code placeholder="6-digit code"><label>Printer serial (optional)</label><input name=bambu_serial autocomplete=off><label>Local printer IP</label><input name=bambu_host autocomplete=off placeholder="only for local mode"><label>Local access code (empty keeps current)</label><input type=password name=bambu_code autocomplete=new-password><p>PC helper: <code>.\tools\bambu-cloud-login.ps1</code> · Screen switch: <code>/api/view?screen=usage|print|toggle</code></p></section>
-  <section class="panel panel-shelly"><h2>Shelly BLU H&amp;T (AMS)</h2><p>Cloud humidity/temperature for the AMS on the print screen. Auth key: Shelly App → User settings → Authorization cloud key. Server host looks like <code>shelly-42-eu.shelly.cloud</code>.</p><label><input type=checkbox name=shelly_on> Enable AMS climate</label><label>Cloud server host</label><input name=shelly_srv autocomplete=off placeholder="shelly-XX-eu.shelly.cloud"><label>Device ID</label><input name=shelly_id value="XB137192906598743" autocomplete=off><label>Device MAC (optional)</label><input name=shelly_mac value="7c:c6:b6:76:a9:57" autocomplete=off><label>Cloud auth key (empty keeps current)</label><input type=password name=shelly_key autocomplete=new-password><div class=row><div><label>Green below %</label><input name=shelly_ok type=number min=1 max=98 value=32></div><div><label>Light green below %</label><input name=shelly_good type=number min=2 max=99 value=40></div></div><div class=row><div><label>Orange below % (else red)</label><input name=shelly_warn type=number min=3 max=100 value=45></div><div><label>Poll seconds</label><input name=shelly_poll type=number min=15 max=3600 value=60></div></div></section>
-  <section class="panel panel-shelly"><h2>Shelly Power (Print)</h2><p>Power watts on the Bambu print screen. Tries local Plug RPC first, then Shelly cloud with the AMS auth key (needed when UniFi IoT isolation blocks device-to-device LAN).</p><label><input type=checkbox name=power_on checked> Enable power watts</label><div class=row><div><label>A1 printer IP</label><input name=power_a1_ip value="192.168.178.27" autocomplete=off></div><div><label>A1 device ID</label><input name=power_a1_id value="e465b8b149b4" autocomplete=off></div></div><div class=row><div><label>Dryer IP</label><input name=power_dry_ip value="192.168.178.197" autocomplete=off></div><div><label>Dryer device ID</label><input name=power_dry_id value="d0cf13c7fdc8" autocomplete=off></div></div><div class=row><div><label>Poll seconds</label><input name=power_poll type=number min=5 max=600 value=15></div><div><label>Channel</label><input name=power_ch type=number min=0 max=3 value=0></div></div></section>
-  <section class="panel panel-general"><h2>Home Assistant MQTT</h2><p>Publish flat usage sensors to your existing broker. HTTP mirrors: <code>/api/ha/sensors</code>, <code>/api/ha/cursor</code>, <code>/api/ha/codex</code>, <code>/api/ha/claude</code>, <code>/api/ha/device</code>.</p><label><input type=checkbox name=mqtt_on> Enable MQTT publish</label><label class=switch><input type=checkbox name=mqtt_disc checked><span>Home Assistant MQTT Discovery</span></label><label>Broker host</label><input name=mqtt_host autocomplete=off placeholder="192.168.1.10"><div class=row><div><label>Port</label><input name=mqtt_port type=number min=1 max=65535 value=1883></div><div><label>Topic prefix</label><input name=mqtt_prefix value=espusage></div></div><label>Username (optional)</label><input name=mqtt_user autocomplete=username><label>Password (empty keeps current)</label><input name=mqtt_pw type=password autocomplete=new-password></section>
-  <section class="panel panel-general"><h2>Build</h2><p>Version <strong id=buildVersion>0.9.8.3</strong></p><p>Beta · build date and time use CEST.</p></section>
-  <section class="panel panel-display"><h2>Background</h2><p>Choose the base color behind the dashboard panels.</p><label>Background color</label><input name=background_color type=color value="#000000"></section>
-  <section class="panel panel-display"><h2>Display</h2><p>Usage screen shows Cursor, Codex and Claude stacked on one view (Models/Other + 5h/Weekly). On Demand and 30-minute charts are removed.</p><label>Dashboard design</label><select name=display_style><option value=panels>Panels - framed sections</option><option value=open>Flat - open sections and larger</option><option value=telemetry>Telemetry - layered signal cards</option></select><label>Displayed values</label><select name=display_mode><option value=used>Used</option><option value=remaining>Remaining</option></select><input type=hidden name=usage_rows value=cursor_models><input type=hidden name=usage_rows value=cursor_other><input type=hidden name=usage_rows value=codex_5h><input type=hidden name=usage_rows value=codex_weekly><h2>Pace indicator</h2><div class=row><div><label>Indicator color</label><input name=pace_indicator_color type=color value="#FFFFFF"></div><div><label>Glow color</label><input name=pace_indicator_glow_color type=color value="#FFFFFF"></div></div><label class=switch><input type=checkbox name=pace_indicator_glow><span>Glow enabled</span></label><h2>Display off schedule</h2><label class=switch><input type=checkbox name=display_off_enabled><span>Display off enabled</span></label><div class=row><div><label>Display off from</label><input name=display_off_from type=time value="22:00"></div><div><label>Display off until</label><input name=display_off_until type=time value="07:00"></div></div><p>Uses Europe/Berlin local time. Touch wakes the display for one minute.</p><h2>Automatic reboot</h2><label class=switch><input type=checkbox name=automatic_reboot_enabled><span>Automatic reboot enabled</span></label><label>Reboot every hours</label><input name=automatic_reboot_hours type=number min=1 max=168 value=2><p>The interval starts again after every reboot.</p><h2>Device and refresh</h2><label>Hostname</label><input name=host value=espusage><div class=row><div><label>Brightness %</label><input name=bright type=number min=1 max=100 value=85></div><div><label>Refresh minutes</label><input name=refresh type=number min=1 max=1440 value=5></div></div><h2>Status thresholds</h2><p>Critical overrides Warning, which overrides Overpace.</p><div class=row><div><label>Overpace color</label><input name=overpace_color type=color value="#DDF542"></div><div><label>Warning color</label><input name=warning_color type=color value="#F0A020"></div></div><div class=row><div><label>Warning from used %</label><input name=warning type=number min=1 max=98 value=70></div><div><label>Critical from used %</label><input name=critical type=number min=2 max=100 value=90></div></div><a class="button secondary" href=/api/screenshot>Download live screenshot</a></section></div>
-  <div class=save-bar><p>Speichert alle Einstellungen in NVS und startet neu.</p><button type=submit>Save all settings &amp; restart</button></div></form>
-  <div class=utility-grid><section class="panel panel-debug"><h2>Touch diagnostics</h2><p>Live GT911 and I²C data, refreshed every two seconds. Tap the display once and watch whether the counters change.</p><div class=usage-main id=touchMain>Loading...</div><pre class=diag id=touchDetail>Waiting for diagnostics...</pre></section>
-  <section class="panel panel-general"><h2>Firmware update</h2><form method=post action=/api/ota enctype=multipart/form-data><input type=file name=firmware accept=.bin><button>Install OTA</button></form></section></div>
+@media(max-width:760px){.grid,.row{display:block}.save-bar{position:static}}
+</style></head><body><div class=wrap>
+<div class=hero><div><h1>ESP Usage</h1><p id=intro>Homelab-Anzeige für Cursor, Codex, Claude und den Bambu-Drucker. Tippe auf das Display, um zwischen AI-Usage und Druckstatus zu wechseln.</p></div><div class=ver>Firmware <strong id=buildVersion>—</strong></div></div>
+<nav class=nav>
+<a href=/ data-page=general>Dienste</a>
+<a href=/display data-page=display>Anzeige</a>
+<a href=/shelly data-page=shelly>Shelly</a>
+<a href=/wifi data-page=wifi>WLAN</a>
+<a href=/debug data-page=debug>Diagnose</a>
+</nav>
+
+<section class="panel panel-wifi"><h2>WLAN</h2>
+<p class=lead>Netzwerk wählen oder manuell eintragen. Zugangsdaten liegen nur lokal im NVS des ESP32.</p>
+<div class=row><div><label for=networks>Gefundene Netze</label><select id=networks><option value="">Netze scannen…</option></select></div><button class=secondary type=button onclick=scan()>Erneut scannen</button></div>
+<label for=manual>SSID (auch versteckte Netze)</label><input id=manual maxlength=32 autocomplete=off>
+<label for=wifi_pw>WLAN-Passwort</label><input id=wifi_pw type=password maxlength=64 autocomplete=new-password>
+<button type=button onclick=saveWifi()>WLAN speichern &amp; neu starten</button>
+<button class=danger type=button onclick=resetWifi()>WLAN löschen (Setup-Modus)</button>
+<p class=msg id=wifiMsg></p></section>
+
+<div class="advanced panel panel-debug">
+<section><h2>Live-Verbrauch</h2>
+<p class=lead>Aktuelle Werte ohne Tokens. Auf dem Display wechselt ein Tipp zwischen AI-Usage und Bambu.</p>
+<div class=grid>
+<div class=usage-card><h3>Cursor</h3><div class=usage-main id=cursorMain>Warte…</div><div class=mini id=cursorChart></div><div class=usage-detail id=cursorDetail></div></div>
+<div class="usage-card codex"><h3>Codex</h3><div class=usage-main id=codexMain>Warte…</div><div class=mini id=codexChart></div><div class=usage-detail id=codexDetail></div></div>
+<div class="usage-card codex"><h3>Claude</h3><div class=usage-main id=claudeMain>Warte…</div><div class=mini id=claudeChart></div><div class=usage-detail id=claudeDetail></div></div>
+</div></section></div>
+
+<form method=post action=/api/config>
+<div class=settings-grid>
+
+<section class="panel panel-general"><span class=chip>AI · Codex</span><h2>Codex (ChatGPT)</h2>
+<p class=lead>Zeigt 5-Stunden- und Wochenlimit. Token kommt von deinem PC und läuft ab — bei Auth-Fehlern erneut syncen.</p>
+<label class=check><input type=checkbox name=codex_on> Codex aktiv</label>
+<label class=switch><input type=checkbox name=codex_credits_fallback><span>Bei erschöpftem Limit auf Credits umschalten</span></label>
+<p class=hint>Wenn 5h- oder Wochenlimit leer ist, zeigt die Zeile Credits und springt nach dem Reset zurück.</p>
+<label>Access-Token (leer = behalten)</label>
+<input type=password name=codex_tok autocomplete=new-password>
+<p class=hint>Lokal kopieren:</p>
+<pre class=command>(Get-Content "$env:USERPROFILE\.codex\auth.json" -Raw | ConvertFrom-Json).tokens.access_token | Set-Clipboard</pre>
+<label>Account-ID optional (leer = behalten)</label>
+<input type=password name=codex_acct autocomplete=off>
+<pre class=command>(Get-Content "$env:USERPROFILE\.codex\auth.json" -Raw | ConvertFrom-Json).tokens.account_id | Set-Clipboard</pre>
+<label>API-Key für Token-Webhook (leer = behalten)</label>
+<input type=password name=token_api_key autocomplete=new-password minlength=12>
+<p class=hint>Nur außerhalb des Heimnetzes nötig. Empfohlen: <code>powershell -File tools\sync-tokens.ps1</code> (setzt Codex, Cursor und Claude in einem Rutsch).</p>
+<label>Eigene Limit-URL (leer = Codex-App-Token)</label>
+<input name=codex_url placeholder="optional">
+</section>
+
+<section class="panel panel-general"><span class=chip>AI · Claude</span><h2>Claude</h2>
+<p class=warn>Browser-sessionKey von claude.ai wird vom ESP oft mit HTTP 403 blockiert. Nutze ein Claude-Code-OAuth-Token (<code>sk-ant-oat…</code>).</p>
+<label class=check><input type=checkbox name=claude_on> Claude aktiv</label>
+<p><button class=secondary type=button onclick=claudeGoogleLogin()>Claude-Code-Login öffnen</button></p>
+<p id=claudeLoginMsg class=msg></p>
+<label>OAuth Access-Token (leer = behalten)</label>
+<input type=password name=claude_tok autocomplete=new-password>
+<p class=hint>Ein-Klick-Sync vom PC:</p>
+<pre class=command>.\tools\sync-tokens.ps1</pre>
+<p class=hint>Erstes OAuth-Setup: <code>.\tools\claude-google-login.ps1</code>. Wenn Refresh scheitert: einmal in Claude Code mit Google anmelden, Helper erneut.</p>
+</section>
+
+<section class="panel panel-general"><span class=chip>AI · Cursor</span><h2>Cursor</h2>
+<p class=warn>Inoffizielle, nur lesende Dashboard-API — kann sich ändern.</p>
+<label class=check><input type=checkbox name=cursor_on> Cursor aktiv</label>
+<label>Usage-URL</label>
+<input name=cursor_url value="https://cursor.com/api/usage-summary">
+<label>Access-Token (leer = behalten)</label>
+<input type=password name=cursor_tok autocomplete=new-password>
+<p class=hint>Token lokal aus der Cursor-App lesen (oder via sync-tokens.ps1):</p>
+<pre class=command>python -c "import os,sqlite3; db=os.path.join(os.environ['APPDATA'],r'Cursor\User\globalStorage\state.vscdb'); print(sqlite3.connect(db).execute('SELECT value FROM ItemTable WHERE key=''cursorAuth/accessToken''').fetchone()[0])" | Set-Clipboard</pre>
+<p class=hint>Tokens wie Passwörter behandeln — nur im vertrauenswürdigen Heimnetz verwenden.</p>
+</section>
+
+<section class="panel panel-general"><span class=chip>Drucker</span><h2>Bambu Lab A1</h2>
+<p class=lead>Druckstatus-Screen. Cloudflare blockiert Login oft direkt vom ESP — besser PC-Skript nutzen. Kurzer Tipp aufs Display wechselt Usage ↔ Print.</p>
+<label class=check><input type=checkbox name=bambu_on> Druck-Screen aktiv</label>
+<label>Verbindungsart</label>
+<select name=bambu_mode><option value=cloud>Bambu Cloud</option><option value=local>Lokales MQTT (nur LAN)</option></select>
+<label>Cloud-Region</label>
+<select name=bambu_region><option value=global>Global</option><option value=cn>China</option></select>
+<label>Bambu-Konto (E-Mail)</label>
+<input name=bambu_acct type=email autocomplete=username placeholder="du@example.com">
+<label>Passwort (leer = behalten; ESP-Login oft blockiert)</label>
+<input type=password name=bambu_pw autocomplete=current-password>
+<label>E-Mail-Code (nur wenn Bambu danach fragt)</label>
+<input name=bambu_vcode autocomplete=one-time-code placeholder="6-stelliger Code">
+<label>Drucker-Seriennummer</label>
+<input name=bambu_serial autocomplete=off>
+<label>Lokale Drucker-IP (nur Lokal-Modus)</label>
+<input name=bambu_host autocomplete=off placeholder="z. B. 192.168.178.50">
+<label>Lokaler Access-Code (leer = behalten)</label>
+<input type=password name=bambu_code autocomplete=new-password>
+<p class=hint>PC-Helper: <code>.\tools\bambu-cloud-login.ps1</code> · API: <code>/api/view?screen=usage|print|toggle</code></p>
+</section>
+
+<section class="panel panel-shelly"><span class=chip>Klima</span><h2>Shelly BLU H&amp;T (AMS)</h2>
+<p class=lead>Luftfeuchte und Temperatur für die AMS auf dem Druck-Screen. Auth-Key in der Shelly-App unter Benutzereinstellungen → Authorization cloud key. Server z. B. <code>shelly-12-eu.shelly.cloud</code>.</p>
+<label class=check><input type=checkbox name=shelly_on> AMS-Klima aktiv</label>
+<label>Cloud-Server (Host ohne https://)</label>
+<input name=shelly_srv autocomplete=off placeholder="shelly-XX-eu.shelly.cloud">
+<label>Geräte-ID</label>
+<input name=shelly_id value="XB137192906598743" autocomplete=off>
+<label>Geräte-MAC (optional)</label>
+<input name=shelly_mac value="7c:c6:b6:76:a9:57" autocomplete=off>
+<label>Cloud Auth-Key (leer = behalten)</label>
+<input type=password name=shelly_key autocomplete=new-password>
+<p class=hint>Farben nach relativer Feuchte: grün / hellgrün / orange / rot.</p>
+<div class=row><div><label>Grün unter %</label><input name=shelly_ok type=number min=1 max=98 value=32></div><div><label>Hellgrün unter %</label><input name=shelly_good type=number min=2 max=99 value=40></div></div>
+<div class=row><div><label>Orange unter % (sonst rot)</label><input name=shelly_warn type=number min=3 max=100 value=45></div><div><label>Abfrage alle … Sekunden</label><input name=shelly_poll type=number min=15 max=3600 value=60></div></div>
+</section>
+
+<section class="panel panel-shelly"><span class=chip>Leistung</span><h2>Shelly Power (Druck)</h2>
+<p class=lead>Wattanzeige für A1 und Filamenttrockner. Zuerst lokales Plug-RPC, sonst Shelly-Cloud mit dem AMS-Auth-Key (wichtig bei IoT-Isolation).</p>
+<label class=check><input type=checkbox name=power_on checked> Leistungsanzeige aktiv</label>
+<div class=row><div><label>A1-Drucker IP</label><input name=power_a1_ip value="192.168.178.27" autocomplete=off></div><div><label>A1 Geräte-ID</label><input name=power_a1_id value="e465b8b149b4" autocomplete=off></div></div>
+<div class=row><div><label>Trockner IP</label><input name=power_dry_ip value="192.168.178.197" autocomplete=off></div><div><label>Trockner Geräte-ID</label><input name=power_dry_id value="d0cf13c7fdc8" autocomplete=off></div></div>
+<div class=row><div><label>Abfrage alle … Sekunden</label><input name=power_poll type=number min=5 max=600 value=15></div><div><label>Kanal</label><input name=power_ch type=number min=0 max=3 value=0></div></div>
+</section>
+
+<section class="panel panel-general"><span class=chip>Home Assistant</span><h2>MQTT</h2>
+<p class=lead>Veröffentlichung flacher Usage-Sensoren an deinen Broker. HTTP-Spiegel: <code>/api/ha/sensors</code> usw.</p>
+<label class=check><input type=checkbox name=mqtt_on> MQTT-Publish aktiv</label>
+<label class=switch><input type=checkbox name=mqtt_disc checked><span>Home-Assistant MQTT Discovery</span></label>
+<label>Broker-Host</label>
+<input name=mqtt_host autocomplete=off placeholder="192.168.178.110">
+<div class=row><div><label>Port</label><input name=mqtt_port type=number min=1 max=65535 value=1883></div><div><label>Topic-Prefix</label><input name=mqtt_prefix value=espusage></div></div>
+<label>Benutzername (optional)</label>
+<input name=mqtt_user autocomplete=username>
+<label>Passwort (leer = behalten)</label>
+<input name=mqtt_pw type=password autocomplete=new-password>
+</section>
+
+<section class="panel panel-general"><h2>Firmware-Update</h2>
+<p class=lead>Aktuelle Version: <strong id=buildVersionOta>—</strong>. USB-Flash (COM) ist zuverlässiger als OTA bei großen Images.</p>
+</section>
+
+<section class="panel panel-display"><span class=chip>Look</span><h2>Hintergrund</h2>
+<p class=lead>Grundfarbe hinter den Panels auf dem Gerätedisplay.</p>
+<label>Hintergrundfarbe</label>
+<input name=background_color type=color value="#000000">
+</section>
+
+<section class="panel panel-display"><span class=chip>Layout</span><h2>Anzeige</h2>
+<p class=lead>AI-Usage zeigt Cursor, Codex und Claude gestapelt. Ein Tipp aufs Display wechselt zum Bambu-Druckstatus (wenn aktiv).</p>
+<label>Dashboard-Stil</label>
+<select name=display_style>
+<option value=panels>Panels – gerahmte Bereiche</option>
+<option value=open>Flach – offener, größer</option>
+<option value=telemetry>Telemetry – Signal-Karten</option>
+</select>
+<label>Angezeigte Werte</label>
+<select name=display_mode>
+<option value=used>Verbrauch (used)</option>
+<option value=remaining>Rest (remaining)</option>
+</select>
+<input type=hidden name=usage_rows value=cursor_models>
+<input type=hidden name=usage_rows value=cursor_other>
+<input type=hidden name=usage_rows value=codex_5h>
+<input type=hidden name=usage_rows value=codex_weekly>
+<h3>Pace-Marker</h3>
+<p class=hint>Weiße Markierung = erwarteter Verbrauch nach Zeitanteil der Periode.</p>
+<div class=row><div><label>Marker-Farbe</label><input name=pace_indicator_color type=color value="#FFFFFF"></div><div><label>Glow-Farbe</label><input name=pace_indicator_glow_color type=color value="#FFFFFF"></div></div>
+<label class=switch><input type=checkbox name=pace_indicator_glow><span>Glow am Marker</span></label>
+<h3>Display aus (Zeitplan)</h3>
+<label class=switch><input type=checkbox name=display_off_enabled><span>Nachtabschaltung aktiv</span></label>
+<div class=row><div><label>Aus ab</label><input name=display_off_from type=time value="22:00"></div><div><label>Wieder an ab</label><input name=display_off_until type=time value="07:00"></div></div>
+<p class=hint>Zeitzone Europe/Berlin. Touch weckt das Display für eine Minute.</p>
+<h3>Automatischer Neustart</h3>
+<label class=switch><input type=checkbox name=automatic_reboot_enabled><span>Periodisch neu starten</span></label>
+<label>Intervall in Stunden</label>
+<input name=automatic_reboot_hours type=number min=1 max=168 value=2>
+<p class=hint>Zähler startet nach jedem Boot neu.</p>
+<h3>Gerät &amp; Abfrage</h3>
+<label>Hostname (mDNS)</label>
+<input name=host value=espusage>
+<div class=row><div><label>Helligkeit %</label><input name=bright type=number min=1 max=100 value=85></div><div><label>Refresh alle … Minuten</label><input name=refresh type=number min=1 max=1440 value=5></div></div>
+<h3>Status-Schwellen (Verbrauch)</h3>
+<p class=hint>Wichtig: Critical und Warning beziehen sich auf den <strong>Verbrauch in %</strong>, nicht auf den Pace. Critical schlägt Warning, Warning schlägt Overpace. Sinnvolle Defaults: 70 / 90.</p>
+<div class=row><div><label>Overpace-Farbe</label><input name=overpace_color type=color value="#DDF542"></div><div><label>Warning-Farbe</label><input name=warning_color type=color value="#F0A020"></div></div>
+<div class=row><div><label>Warning ab Verbrauch %</label><input name=warning type=number min=1 max=98 value=70></div><div><label>Critical ab Verbrauch %</label><input name=critical type=number min=2 max=100 value=90></div></div>
+<a class="button secondary" href=/api/screenshot>Live-Screenshot laden</a>
+</section>
+
+</div>
+<div class=save-bar>
+<p>Speichert alle sichtbaren Tabs in den NVS und startet das Gerät neu.</p>
+<button type=submit>Alles speichern &amp; neu starten</button>
+</div>
+</form>
+
+<div class=utility-grid>
+<section class="panel panel-debug"><h2>Touch-Diagnose</h2>
+<p class=lead>GT911 / I²C live. Einmal aufs Display tippen und prüfen, ob die Zähler steigen. Toggle = Usage↔Print.</p>
+<div class=usage-main id=touchMain>Lade…</div>
+<pre class=diag id=touchDetail>Warte auf Diagnose…</pre>
+</section>
+<section class="panel panel-general"><h2>OTA-Datei</h2>
+<p class=hint>Optional per Browser. Bei Problemen lieber USB über COM8 flashen.</p>
+<form method=post action=/api/ota enctype=multipart/form-data>
+<input type=file name=firmware accept=.bin>
+<button>OTA installieren</button>
+</form>
+</section>
+</div>
+</div>
 <script>
-const page=location.pathname=='/display'?'display':location.pathname=='/shelly'?'shelly':location.pathname=='/wifi'?'wifi':location.pathname=='/debug'?'debug':'general';document.body.classList.add('page-'+page);document.querySelector(`[data-page=${page}]`)?.classList.add('active');
-const q=s=>document.querySelector(s), msg=t=>q('#wifiMsg').textContent=t;
-q('#networks').onchange=()=>{if(q('#networks').value)q('#manual').value=q('#networks').value};
-async function scan(){msg('Scanning...');q('#networks').innerHTML='<option value="">Scanning...</option>';try{let r=await fetch('/api/wifi/scan'),a=await r.json();q('#networks').innerHTML='<option value="">Select a network</option>';a.forEach(n=>{let o=document.createElement('option');o.value=n.ssid;o.textContent=`${n.secure?'🔒 ':' '}${n.ssid} (${n.rssi} dBm)`;q('#networks').append(o)});msg(a.length?`${a.length} network(s) found`:'No networks found; you can enter the SSID manually.')}catch(e){msg('Scan failed. Try again.')}}
-async function saveWifi(){let ssid=q('#manual').value.trim(),password=q('#wifi_pw').value;if(!ssid){msg('Select or enter a network first.');return}msg('Saving...');let b=new URLSearchParams({ssid,password});let r=await fetch('/api/wifi',{method:'POST',body:b});msg(await r.text())}
-async function resetWifi(){if(!confirm('Delete the saved WiFi configuration and start setup mode?'))return;msg('Deleting...');let r=await fetch('/api/wifi',{method:'DELETE'});msg(await r.text())}
+const page=location.pathname=='/display'?'display':location.pathname=='/shelly'?'shelly':location.pathname=='/wifi'?'wifi':location.pathname=='/debug'?'debug':'general';
+document.body.classList.add('page-'+page);document.querySelector(`[data-page=${page}]`)?.classList.add('active');
+const q=s=>document.querySelector(s), msg=t=>{const m=q('#wifiMsg'); if(m) m.textContent=t};
+q('#networks')&&(q('#networks').onchange=()=>{if(q('#networks').value)q('#manual').value=q('#networks').value});
+async function scan(){msg('Scanne…');q('#networks').innerHTML='<option value="">Scanne…</option>';try{let r=await fetch('/api/wifi/scan'),a=await r.json();q('#networks').innerHTML='<option value="">Netz wählen</option>';a.forEach(n=>{let o=document.createElement('option');o.value=n.ssid;o.textContent=`${n.secure?'🔒 ':' '}${n.ssid} (${n.rssi} dBm)`;q('#networks').append(o)});msg(a.length?`${a.length} Netz(e) gefunden`:'Keine Netze – SSID manuell eintragen.')}catch(e){msg('Scan fehlgeschlagen.')}}
+async function saveWifi(){let ssid=q('#manual').value.trim(),password=q('#wifi_pw').value;if(!ssid){msg('Bitte SSID wählen oder eintragen.');return}msg('Speichere…');let b=new URLSearchParams({ssid,password});let r=await fetch('/api/wifi',{method:'POST',body:b});msg(await r.text())}
+async function resetWifi(){if(!confirm('Gespeicherte WLAN-Daten löschen und Setup-Modus starten?'))return;msg('Lösche…');let r=await fetch('/api/wifi',{method:'DELETE'});msg(await r.text())}
 const fmt=n=>{n=Number(n||0);return n>=1e9?(n/1e9).toFixed(2)+'B':n>=1e6?(n/1e6).toFixed(2)+'M':n>=1e3?(n/1e3).toFixed(1)+'K':String(n)};
 function usageValue(w){if(w.monetary){let c=w.currency||'$',u=Number(w.used_amount||0),l=Number(w.limit_amount);return l>=0?`${c}${u.toFixed(2)} / ${c}${l.toFixed(2)}`:`${c}${u.toFixed(2)}`}return w.used_percent<0?'--':w.used_percent.toFixed(1)+'%'}
-function chart(id,buckets,field){let root=q(id),max=Math.max(0,...buckets.map(b=>b.valid?Number(b[field]||0):0));root.replaceChildren();buckets.forEach(b=>{let bar=document.createElement('span'),v=Number(b[field]||0);bar.style.height=(b.valid&&max?Math.max(2,Math.round(34*v/max)):2)+'px';bar.style.opacity=b.valid?'1':'.25';bar.title=b.valid?String(v):'No sample';root.append(bar)})}
-function renderCursor(c){let r=c.recent_30m||{},tokens=Number(r.total_tokens||0),partial=r.tokenized_calls<r.calls||r.partial;q('#cursorMain').textContent=!r.available?'NO DATA':r.calls?(r.token_data?`${fmt(tokens)}${partial?'+':''} TOK | ${r.calls} CALLS`:`${r.calls} CALLS | TOK N/A`):'0 CALLS';q('#cursorDetail').textContent=`Models ${c.primary.used_percent<0?'--':c.primary.used_percent.toFixed(1)}% used | Other ${c.secondary.used_percent<0?'--':c.secondary.used_percent.toFixed(1)}% | On Demand ${usageValue(c.tertiary)}\nInput ${fmt(r.input_tokens)} | Output ${fmt(r.output_tokens)}\nCache read ${fmt(r.cache_read_tokens)} | Cache write ${fmt(r.cache_write_tokens)}\nTop model ${r.top_model||'n/a'} | Type ${r.top_kind||'n/a'} | Max Mode ${r.max_mode_calls||0}${r.cost_cents>=0?' | Cost $'+(r.cost_cents/100).toFixed(4):''}\n${partial?'Partial token coverage: some calls did not report tokens.':(r.status||c.status)}`;q('#cursorDetail').classList.toggle('partial',partial);chart('#cursorChart',r.buckets||[],r.token_data&&tokens>0?'tokens':'calls')}
-function renderCodex(c){let h=c.primary||{},w=c.secondary||{},r=c.recent_30m||{},valid=(r.buckets||[]).filter(b=>b.valid).length;q('#codexMain').textContent=!r.available?'NO DATA':r.ready?`+${Number(r.delta_pp||0).toFixed(2)} PP`:`COLLECTING 1/2`;q('#codexDetail').textContent=`5-hour ${h.used_percent<0?'--':h.used_percent.toFixed(0)}% used | Weekly ${w.used_percent<0?'--':w.used_percent.toFixed(0)}% used\n5-hour: ${h.reset||'Reset unavailable'}\nWeekly: ${w.reset||'Reset unavailable'}\nMeasurements ${r.samples||0} | Filled 5-minute buckets ${valid}/6\n${r.status||c.status}`;chart('#codexChart',r.buckets||[],'delta_pp')}
-function renderClaude(c){let h=c.primary||{},w=c.secondary||{},r=c.recent_30m||{},valid=(r.buckets||[]).filter(b=>b.valid).length;q('#claudeMain').textContent=!r.available?'NO DATA':r.ready?`+${Number(r.delta_pp||0).toFixed(2)} PP`:`COLLECTING 1/2`;q('#claudeDetail').textContent=`5-hour ${h.used_percent<0?'--':h.used_percent.toFixed(0)}% used | Weekly ${w.used_percent<0?'--':w.used_percent.toFixed(0)}% used\n5-hour: ${h.reset||'Reset unavailable'}\nWeekly: ${w.reset||'Reset unavailable'}\nMeasurements ${r.samples||0} | Filled 5-minute buckets ${valid}/6\n${r.status||c.status}`;chart('#claudeChart',r.buckets||[],'delta_pp')}
-function claudeGoogleLogin(){window.open('https://claude.ai/code','claude_login');q('#claudeLoginMsg').textContent='Finish Google login in Claude Code / claude.ai/code, then run tools/claude-google-login.ps1 to push the OAuth token.';}
-async function loadUsage(){try{let r=await fetch('/api/usage'),u=await r.json();if(u.ready){renderCursor(u.cursor);renderCodex(u.codex);renderClaude(u.claude||{})}}catch(e){q('#cursorMain').textContent=q('#codexMain').textContent=q('#claudeMain').textContent='Unavailable'}}
+function chart(id,buckets,field){let root=q(id);if(!root)return;let max=Math.max(0,...buckets.map(b=>b.valid?Number(b[field]||0):0));root.replaceChildren();buckets.forEach(b=>{let bar=document.createElement('span'),v=Number(b[field]||0);bar.style.height=(b.valid&&max?Math.max(2,Math.round(34*v/max)):2)+'px';bar.style.opacity=b.valid?'1':'.25';bar.title=b.valid?String(v):'Kein Sample';root.append(bar)})}
+function renderCursor(c){let r=c.recent_30m||{},tokens=Number(r.total_tokens||0),partial=r.tokenized_calls<r.calls||r.partial;q('#cursorMain').textContent=!r.available?'KEINE DATEN':r.calls?(r.token_data?`${fmt(tokens)}${partial?'+':''} TOK | ${r.calls} CALLS`:`${r.calls} CALLS | TOK N/A`):'0 CALLS';q('#cursorDetail').textContent=`Models ${c.primary.used_percent<0?'--':c.primary.used_percent.toFixed(1)}% | Other ${c.secondary.used_percent<0?'--':c.secondary.used_percent.toFixed(1)}% | On Demand ${usageValue(c.tertiary)}\nInput ${fmt(r.input_tokens)} | Output ${fmt(r.output_tokens)}\nCache read ${fmt(r.cache_read_tokens)} | Cache write ${fmt(r.cache_write_tokens)}\nTop ${r.top_model||'n/a'} | ${r.top_kind||'n/a'} | Max Mode ${r.max_mode_calls||0}${r.cost_cents>=0?' | Cost $'+(r.cost_cents/100).toFixed(4):''}\n${partial?'Teilweise Token-Abdeckung.':(r.status||c.status)}`;q('#cursorDetail').classList.toggle('partial',partial);chart('#cursorChart',r.buckets||[],r.token_data&&tokens>0?'tokens':'calls')}
+function renderCodex(c){let h=c.primary||{},w=c.secondary||{},r=c.recent_30m||{},valid=(r.buckets||[]).filter(b=>b.valid).length;q('#codexMain').textContent=!r.available?'KEINE DATEN':r.ready?`+${Number(r.delta_pp||0).toFixed(2)} PP`:`SAMMLE 1/2`;q('#codexDetail').textContent=`5h ${h.used_percent<0?'--':h.used_percent.toFixed(0)}% | Woche ${w.used_percent<0?'--':w.used_percent.toFixed(0)}%\n5h: ${h.reset||'—'}\nWoche: ${w.reset||'—'}\nMessungen ${r.samples||0} | Buckets ${valid}/6\n${r.status||c.status}`;chart('#codexChart',r.buckets||[],'delta_pp')}
+function renderClaude(c){let h=c.primary||{},w=c.secondary||{},r=c.recent_30m||{},valid=(r.buckets||[]).filter(b=>b.valid).length;q('#claudeMain').textContent=!r.available?'KEINE DATEN':r.ready?`+${Number(r.delta_pp||0).toFixed(2)} PP`:`SAMMLE 1/2`;q('#claudeDetail').textContent=`5h ${h.used_percent<0?'--':h.used_percent.toFixed(0)}% | Woche ${w.used_percent<0?'--':w.used_percent.toFixed(0)}%\n5h: ${h.reset||'—'}\nWoche: ${w.reset||'—'}\nMessungen ${r.samples||0} | Buckets ${valid}/6\n${r.status||c.status}`;chart('#claudeChart',r.buckets||[],'delta_pp')}
+function claudeGoogleLogin(){window.open('https://claude.ai/code','claude_login');q('#claudeLoginMsg').textContent='Google-Login in Claude Code abschließen, danach tools/claude-google-login.ps1 bzw. sync-tokens.ps1 ausführen.';}
+async function loadUsage(){try{let r=await fetch('/api/usage'),u=await r.json();if(u.ready){renderCursor(u.cursor);renderCodex(u.codex);renderClaude(u.claude||{})}}catch(e){q('#cursorMain').textContent=q('#codexMain').textContent=q('#claudeMain').textContent='Nicht erreichbar'}}
 const hx=n=>'0x'+Number(n||0).toString(16).toUpperCase().padStart(2,'0');
-async function loadTouch(){try{let r=await fetch('/api/touch',{cache:'no-store'}),t=await r.json(),working=t.point_frames>0||t.tap_events>0;q('#touchMain').textContent=t.status;q('#touchMain').className='usage-main '+(working?'ok':'bad');q('#touchDetail').textContent=`Controller: ${t.controller}${t.address?' @ '+hx(t.address):''}\nI2C: SDA ${t.sda}, SCL ${t.scl}, 50 kHz | devices: ${t.bus_devices}\nDisplay: RGB 480 x 480 | pixel clock: 10 MHz\nRaw size: ${t.raw_width} x ${t.raw_height}\nLVGL callbacks: ${t.callback_calls} | fallback reads: ${t.fallback_reads} | GT911 polls: ${t.polls}\nState reads: ${t.state_reads} | errors: ${t.state_read_errors} | last state: ${hx(t.last_state)} | touches: ${t.last_touch_count}\nReady frames: ${t.ready_frames} | point frames: ${t.point_frames} | ACK errors: ${t.ack_errors}\nLast point raw: ${t.raw_x}, ${t.raw_y} | display: ${t.display_x}, ${t.display_y} | pressed: ${t.pressed}\nGestures down/up/tap/toggle: ${t.down_events}/${t.up_events}/${t.tap_events}/${t.toggle_events}\nLast event: ${t.last_event} at ${t.last_event_ms} ms\nLast error: ${t.last_error}\nPossible GSL3680 at 0x40: ${t.possible_gsl3680?'yes':'no'} | view: ${t.remaining_view?'remaining':'used'}`;}catch(e){q('#touchMain').textContent='Touch diagnostics unavailable';q('#touchMain').className='usage-main bad'}}
-  fetch('/api/status').then(r=>r.json()).then(s=>{if(s.setup_mode){document.body.classList.add('setup');q('#intro').textContent='Setup mode: choose your WiFi network to continue.'}else if(s.ssid){q('#manual').value=s.ssid}q('[name=codex_on]').checked=!!s.codex_configured;q('[name=codex_credits_fallback]').checked=!!s.codex_credits_fallback;q('[name=cursor_on]').checked=!!s.cursor_configured;q('[name=claude_on]').checked=!!s.claude_configured;q('[name=codex_url]').value=s.codex_endpoint||'';q('[name=cursor_url]').value=s.cursor_endpoint||'https://cursor.com/api/usage-summary';q('[name=bambu_on]').checked=!!s.bambu_configured;q('[name=bambu_mode]').value=s.bambu_mode||'cloud';q('[name=bambu_region]').value=s.bambu_region||'global';q('[name=bambu_serial]').value=s.bambu_serial||'';q('[name=bambu_host]').value=s.bambu_host||'';q('[name=bambu_acct]').value=s.bambu_account||'';q('[name=shelly_on]').checked=!!s.shelly_enabled;q('[name=shelly_srv]').value=s.shelly_server||'';q('[name=shelly_id]').value=s.shelly_id||'XB137192906598743';q('[name=shelly_mac]').value=s.shelly_mac||'7c:c6:b6:76:a9:57';q('[name=shelly_ok]').value=s.shelly_ok_max||32;q('[name=shelly_good]').value=s.shelly_good_max||40;q('[name=shelly_warn]').value=s.shelly_warn_max||45;q('[name=shelly_poll]').value=s.shelly_poll_seconds||60;q('[name=power_on]').checked=s.power_enabled!==false;q('[name=power_a1_ip]').value=s.power_a1_ip||'192.168.178.27';q('[name=power_a1_id]').value=s.power_a1_id||'e465b8b149b4';q('[name=power_dry_ip]').value=s.power_dry_ip||'192.168.178.197';q('[name=power_dry_id]').value=s.power_dry_id||'d0cf13c7fdc8';q('[name=power_poll]').value=s.power_poll_seconds||15;q('[name=power_ch]').value=s.power_channel||0;q('[name=mqtt_on]').checked=!!s.mqtt_enabled;q('[name=mqtt_disc]').checked=s.mqtt_discovery!==false;q('[name=mqtt_host]').value=s.mqtt_host||'';q('[name=mqtt_port]').value=s.mqtt_port||1883;q('[name=mqtt_prefix]').value=s.mqtt_prefix||'espusage';q('[name=mqtt_user]').value=s.mqtt_user||'';q('[name=display_style]').value=s.display_style||'panels';q('[name=display_mode]').value=s.display_mode||'used';q('[name=pace_indicator_color]').value=s.pace_indicator_color||'#FFFFFF';q('[name=pace_indicator_glow_color]').value=s.pace_indicator_glow_color||s.pace_indicator_color||'#FFFFFF';q('[name=pace_indicator_glow]').checked=!!s.pace_indicator_glow;q('[name=display_off_enabled]').checked=!!s.display_off_enabled;q('[name=display_off_from]').value=s.display_off_from||'22:00';q('[name=display_off_until]').value=s.display_off_until||'07:00';q('[name=automatic_reboot_enabled]').checked=!!s.automatic_reboot_enabled;q('[name=automatic_reboot_hours]').value=s.automatic_reboot_hours||2;q('[name=host]').value=s.hostname||'espusage';q('[name=bright]').value=s.brightness||85;q('[name=refresh]').value=s.refresh_minutes||5;q('[name=overpace_color]').value=s.overpace_color||'#DDF542';q('[name=warning_color]').value=s.warning_color||'#F0A020';q('[name=warning]').value=s.warning_percent||70;q('[name=critical]').value=s.critical_percent||90;if(s.setup_mode||page==='wifi')scan();if(page==='debug'){loadUsage();loadTouch();setInterval(loadUsage,15000);setInterval(loadTouch,2000)}}).catch(()=>{q('#intro').textContent='Device status unavailable. Reload the page.'});
-fetch('/api/status').then(r=>r.json()).then(s=>{q('[name=background_color]').value=s.background_color||'#000000';if(q('#buildVersion'))q('#buildVersion').textContent=s.version||'0.9.8.3'});
+async function loadTouch(){try{let r=await fetch('/api/touch',{cache:'no-store'}),t=await r.json(),working=t.point_frames>0||t.tap_events>0;q('#touchMain').textContent=t.status;q('#touchMain').className='usage-main '+(working?'ok':'bad');q('#touchDetail').textContent=`Controller: ${t.controller}${t.address?' @ '+hx(t.address):''}\nI2C: SDA ${t.sda}, SCL ${t.scl} | Geräte: ${t.bus_devices}\nDisplay: 480×480\nLVGL callbacks: ${t.callback_calls} | Fallback: ${t.fallback_reads} | Polls: ${t.polls}\nGesten down/up/tap/toggle: ${t.down_events}/${t.up_events}/${t.tap_events}/${t.toggle_events}\nLetztes Event: ${t.last_event} @ ${t.last_event_ms} ms\nAnsicht: ${t.remaining_view?'Rest':'Verbrauch'} | Screen-Toggle zählt unter toggle`;}catch(e){q('#touchMain').textContent='Touch-Diagnose nicht verfügbar';q('#touchMain').className='usage-main bad'}}
+fetch('/api/status').then(r=>r.json()).then(s=>{if(s.setup_mode){document.body.classList.add('setup');q('#intro').textContent='Setup-Modus: WLAN wählen, dann speichern.';}else if(s.ssid){q('#manual').value=s.ssid}q('[name=codex_on]').checked=!!s.codex_configured;q('[name=codex_credits_fallback]').checked=!!s.codex_credits_fallback;q('[name=cursor_on]').checked=!!s.cursor_configured;q('[name=claude_on]').checked=!!s.claude_configured;q('[name=codex_url]').value=s.codex_endpoint||'';q('[name=cursor_url]').value=s.cursor_endpoint||'https://cursor.com/api/usage-summary';q('[name=bambu_on]').checked=!!s.bambu_configured;q('[name=bambu_mode]').value=s.bambu_mode||'cloud';q('[name=bambu_region]').value=s.bambu_region||'global';q('[name=bambu_serial]').value=s.bambu_serial||'';q('[name=bambu_host]').value=s.bambu_host||'';q('[name=bambu_acct]').value=s.bambu_account||'';q('[name=shelly_on]').checked=!!s.shelly_enabled;q('[name=shelly_srv]').value=s.shelly_server||'';q('[name=shelly_id]').value=s.shelly_id||'XB137192906598743';q('[name=shelly_mac]').value=s.shelly_mac||'7c:c6:b6:76:a9:57';q('[name=shelly_ok]').value=s.shelly_ok_max||32;q('[name=shelly_good]').value=s.shelly_good_max||40;q('[name=shelly_warn]').value=s.shelly_warn_max||45;q('[name=shelly_poll]').value=s.shelly_poll_seconds||60;q('[name=power_on]').checked=s.power_enabled!==false;q('[name=power_a1_ip]').value=s.power_a1_ip||'192.168.178.27';q('[name=power_a1_id]').value=s.power_a1_id||'e465b8b149b4';q('[name=power_dry_ip]').value=s.power_dry_ip||'192.168.178.197';q('[name=power_dry_id]').value=s.power_dry_id||'d0cf13c7fdc8';q('[name=power_poll]').value=s.power_poll_seconds||15;q('[name=power_ch]').value=s.power_channel||0;q('[name=mqtt_on]').checked=!!s.mqtt_enabled;q('[name=mqtt_disc]').checked=s.mqtt_discovery!==false;q('[name=mqtt_host]').value=s.mqtt_host||'';q('[name=mqtt_port]').value=s.mqtt_port||1883;q('[name=mqtt_prefix]').value=s.mqtt_prefix||'espusage';q('[name=mqtt_user]').value=s.mqtt_user||'';q('[name=display_style]').value=s.display_style||'panels';q('[name=display_mode]').value=s.display_mode||'used';q('[name=pace_indicator_color]').value=s.pace_indicator_color||'#FFFFFF';q('[name=pace_indicator_glow_color]').value=s.pace_indicator_glow_color||s.pace_indicator_color||'#FFFFFF';q('[name=pace_indicator_glow]').checked=!!s.pace_indicator_glow;q('[name=display_off_enabled]').checked=!!s.display_off_enabled;q('[name=display_off_from]').value=s.display_off_from||'22:00';q('[name=display_off_until]').value=s.display_off_until||'07:00';q('[name=automatic_reboot_enabled]').checked=!!s.automatic_reboot_enabled;q('[name=automatic_reboot_hours]').value=s.automatic_reboot_hours||2;q('[name=host]').value=s.hostname||'espusage';q('[name=bright]').value=s.brightness||85;q('[name=refresh]').value=s.refresh_minutes||5;q('[name=overpace_color]').value=s.overpace_color||'#DDF542';q('[name=warning_color]').value=s.warning_color||'#F0A020';q('[name=warning]').value=s.warning_percent||70;q('[name=critical]').value=s.critical_percent||90;q('[name=background_color]').value=s.background_color||'#000000';const ver=s.version||'—';if(q('#buildVersion'))q('#buildVersion').textContent=ver;if(q('#buildVersionOta'))q('#buildVersionOta').textContent=ver;if(s.setup_mode||page==='wifi')scan();if(page==='debug'){loadUsage();loadTouch();setInterval(loadUsage,15000);setInterval(loadTouch,2000)}}).catch(()=>{q('#intro').textContent='Status nicht erreichbar. Seite neu laden.';});
 </script></body></html>)HTML";
 
 static void addWindowJson(JsonObject target, const UsageWindow &window) {
