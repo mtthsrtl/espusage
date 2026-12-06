@@ -200,36 +200,29 @@ bool ShellyPowerClient::fetchOne(Target target) {
   uint32_t &nextLocalRetry = target == Target::Printer ? nextLocalRetryPrinterMs : nextLocalRetryDryerMs;
 
   slot->status = "fetching";
+  (void)preferLocal;
+  (void)nextLocalRetry;
+  (void)deviceId;
 
-  // After IoT isolation kills LAN peers, stick to cloud and only retry local occasionally.
-  if (!preferLocal && nextLocalRetry && (int32_t)(millis() - nextLocalRetry) >= 0) {
-    preferLocal = true;
-  }
-
-  bool ok = false;
-  if (preferLocal) {
-    ok = fetchLocal(target, *slot, host, channel, tag);
-    if (!ok) {
-      preferLocal = false;
-      nextLocalRetry = millis() + 600000UL;  // retry LAN in 10 minutes
-      ok = fetchCloud(target, *slot, deviceId, tag);
-    }
-  } else {
-    ok = fetchCloud(target, *slot, deviceId, tag);
-  }
+  // Local HTTP only. Cloud TLS for unreachable IoT plugs (A1) previously panicked
+  // the device and starved Cursor/Claude/Bambu/AMS — keep power light-weight.
+  bool ok = host.length() ? fetchLocal(target, *slot, host, channel, tag) : false;
 
   if (ok) {
     backoff = 2000;
+    preferLocal = true;
     return true;
   }
 
   slot->ok = false;
   slot->online = false;
   slot->watts = -1;
-  if (!slot->status.length() || slot->status == "fetching") slot->status = "unreachable";
-  backoff = min(backoff * 2, (uint32_t)120000);
-  Serial.printf("[power][%s] fail backoff=%lu host=%s id=%s\n",
-                tag, (unsigned long)backoff, host.c_str(), deviceId.c_str());
+  if (!slot->status.length() || slot->status == "fetching") {
+    slot->status = host.length() ? "local unreachable" : "missing host";
+  }
+  backoff = min(max(backoff * 2, (uint32_t)15000), (uint32_t)300000);
+  Serial.printf("[power][%s] local-only fail backoff=%lu host=%s\n",
+                tag, (unsigned long)backoff, host.c_str());
   return false;
 }
 
@@ -255,12 +248,10 @@ void ShellyPowerClient::loop() {
 
   auto intervalFor = [&](Target target) -> uint32_t {
     ShellyPowerPlugStatus &slot = target == Target::Printer ? latest.printer : latest.dryer;
-    bool preferLocal = target == Target::Printer ? printerPreferLocal : dryerPreferLocal;
     uint32_t backoff = target == Target::Printer ? printerBackoffMs : dryerBackoffMs;
-    // Cloud TLS is heavier; poll slower once we know LAN is blocked.
-    uint32_t interval = (!preferLocal || slot.source == "cloud") ? max(baseInterval, (uint32_t)45000UL)
-                                                                : baseInterval;
-    if (!slot.ok) interval = min(interval, backoff);
+    uint32_t interval = baseInterval;
+    // On local failure back off hard so unreachable A1 never busy-loops the WiFi stack.
+    if (!slot.ok) interval = max(interval, backoff);
     return interval;
   };
 

@@ -423,7 +423,7 @@ static HaDeviceMeta buildDeviceMeta() {
 
 void setup(){
   Serial.begin(115200);delay(300);Serial.println("\n[boot] ESP Usage starting");
-  loopWatchBegin(60);
+  loopWatchBegin(90);
   // Never call displayLoop/LVGL from the TLS pump — that nested on the same
   // task stack and panic-rebooted (reset_reason=panic) leaving NO DATA.
   loopWatchSetPump([]() {
@@ -457,7 +457,8 @@ void setup(){
   bambu.configure(config.bambu);bambu.setActive(config.bambu.enabled);
   shelly.configure(config.shelly);shelly.setActive(config.shelly.enabled);
   power.configure(config.power, config.shelly);power.setActive(config.power.enabled);
-  if(config.shelly.enabled){shelly.refreshNow(config.verifyTls);webUpdateShelly(shelly.snapshot());}
+  // Defer Shelly AMS cloud TLS into loop() — a boot-time refresh previously
+  // stacked with WiFi/MQTT bring-up and left sockets in connection-refused.
   if(config.bambu.enabled) paintPrintFromCache();
   haMqttBegin(config);
   webBegin(config,!connected,requestUsageRefresh,handleViewChange,handleBambuSessionApplied,handleShellySessionApplied,handleShellyRefresh);
@@ -583,8 +584,12 @@ void loop(){
     loopWatchTick("bambu");
     bambu.loop();
     bambu.loop();
-    loopWatchTick("shelly");
-    shelly.loop(config.verifyTls);
+    // Marginal WiFi + Shelly cloud TLS is what turns "works a few minutes" into
+    // connection refused / task_wdt. Skip AMS until the radio recovers.
+    if (WiFi.RSSI() == 0 || WiFi.RSSI() >= -78) {
+      loopWatchTick("shelly");
+      shelly.loop(config.verifyTls);
+    }
     loopWatchTick("power");
     power.loop();
     loopWatchTick("bambu");

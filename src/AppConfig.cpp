@@ -88,7 +88,7 @@ bool loadConfig(AppConfig &c) {
   c.shelly.pollSeconds = constrain(prefs.getUShort("shelly_poll", 60), (uint16_t)15, (uint16_t)3600);
   if (c.shelly.okMax >= c.shelly.goodMax) c.shelly.goodMax = constrain((uint8_t)(c.shelly.okMax + 1), (uint8_t)1, (uint8_t)99);
   if (c.shelly.goodMax >= c.shelly.warnMax) c.shelly.warnMax = constrain((uint8_t)(c.shelly.goodMax + 1), (uint8_t)2, (uint8_t)100);
-  c.power.enabled = prefs.getBool("power_on", true);
+  c.power.enabled = prefs.getBool("power_on", false);
   c.power.printerHost = prefs.getString("power_a1_ip", "192.168.178.27");
   if (!c.power.printerHost.length()) c.power.printerHost = "192.168.178.27";
   c.power.printerId = prefs.getString("power_a1_id", "e465b8b149b4");

@@ -79,8 +79,8 @@ static int printReportedTotalLayers = -1;
 static uint32_t printReportMs = 0;
 static uint32_t printFlowPhaseMs = 0;
 static uint32_t printAnimLastMs = 0;
-static constexpr int PRINT_PROGRESS_X = 20, PRINT_PROGRESS_Y = 172, PRINT_PROGRESS_W = 440, PRINT_PROGRESS_H = 18;
-static constexpr int PRINT_LAYER_X = 20, PRINT_LAYER_Y = 228, PRINT_LAYER_W = 440, PRINT_LAYER_H = 14;
+static constexpr int PRINT_PROGRESS_X = 20, PRINT_PROGRESS_Y = 168, PRINT_PROGRESS_W = 440, PRINT_PROGRESS_H = 24;
+static constexpr int PRINT_LAYER_X = 20, PRINT_LAYER_Y = 228, PRINT_LAYER_W = 440, PRINT_LAYER_H = 16;
 static lv_obj_t *printPartFanBar = nullptr, *printAuxFanBar = nullptr;
 static lv_obj_t *printModeLabel = nullptr, *printNetworkLabel = nullptr;
 static lv_obj_t *printWifiLabel = nullptr, *printRefreshLabel = nullptr;
@@ -556,22 +556,31 @@ static void makeFlowProgress(lv_obj_t *parent, int x, int y, int w, int h, uint3
   lv_obj_t *fill = lv_obj_create(track);
   lv_obj_set_size(fill, 0, h);
   lv_obj_set_pos(fill, 0, 0);
-  lv_obj_set_style_radius(fill, 7, 0);
+  lv_obj_set_style_radius(fill, 8, 0);
   lv_obj_set_style_bg_color(fill, C(color), 0);
   lv_obj_set_style_bg_opa(fill, LV_OPA_COVER, 0);
   lv_obj_set_style_border_width(fill, 0, 0);
   lv_obj_set_style_pad_all(fill, 0, 0);
+  lv_obj_set_style_clip_corner(fill, true, 0);
   lv_obj_clear_flag(fill, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_t *flow = lv_obj_create(fill);
-  lv_obj_set_size(flow, 34, h);
-  lv_obj_set_pos(flow, -34, 0);
-  lv_obj_set_style_radius(flow, 7, 0);
-  lv_obj_set_style_bg_color(flow, C(0xE8FFF5), 0);
-  lv_obj_set_style_bg_opa(flow, LV_OPA_50, 0);
-  lv_obj_set_style_border_width(flow, 0, 0);
-  lv_obj_set_style_pad_all(flow, 0, 0);
-  lv_obj_clear_flag(flow, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_add_flag(flow, LV_OBJ_FLAG_HIDDEN);
+
+  // Soft trailing ghost (child 0) + bright leading sweep (child 1 / flowOut).
+  auto makeSweep = [&](int width, uint32_t tint, lv_opa_t opa) -> lv_obj_t * {
+    lv_obj_t *sweep = lv_obj_create(fill);
+    lv_obj_set_size(sweep, width, h);
+    lv_obj_set_pos(sweep, -width, 0);
+    lv_obj_set_style_radius(sweep, 8, 0);
+    lv_obj_set_style_bg_color(sweep, C(tint), 0);
+    lv_obj_set_style_bg_opa(sweep, opa, 0);
+    lv_obj_set_style_border_width(sweep, 0, 0);
+    lv_obj_set_style_pad_all(sweep, 0, 0);
+    lv_obj_clear_flag(sweep, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(sweep, LV_OBJ_FLAG_HIDDEN);
+    return sweep;
+  };
+  makeSweep(72, 0x9CFFE0, LV_OPA_40);   // ghost
+  lv_obj_t *flow = makeSweep(56, 0xFFFFFF, LV_OPA_80);  // bright head
+
   *trackOut = track;
   *fillOut = fill;
   *flowOut = flow;
@@ -586,19 +595,41 @@ static void setFlowProgress(lv_obj_t *track, lv_obj_t *fill, lv_obj_t *flow, int
   if (fillW > trackW) fillW = trackW;
   lv_obj_set_width(fill, fillW);
   lv_obj_set_style_bg_color(fill, C(color), 0);
-  if (!flow) return;
-  if (flowing && fillW > 20) {
-    lv_obj_clear_flag(flow, LV_OBJ_FLAG_HIDDEN);
-    const int flowW = min(34, fillW / 2);
-    lv_obj_set_size(flow, flowW, trackH);
-    // Sweep across the filled region (~1.6s loop).
-    int travel = max(1, fillW + flowW);
-    int x = (int)((phaseMs % 1600) * travel / 1600) - flowW;
-    lv_obj_set_pos(flow, x, 0);
-    uint8_t pulse = 40 + (uint8_t)((phaseMs / 40) % 40);
-    lv_obj_set_style_bg_opa(flow, pulse, 0);
+
+  lv_obj_t *ghost = lv_obj_get_child(fill, 0);
+  if (!flow) flow = lv_obj_get_child(fill, 1);
+
+  if (flowing && fillW > 24) {
+    // Faster, brighter sweep (~0.95s) so motion reads clearly at a glance.
+    const uint32_t period = 950;
+    const int headW = min(64, max(28, fillW / 3));
+    const int ghostW = min(88, max(40, fillW / 2));
+    int travel = max(1, fillW + headW);
+    int x = (int)((phaseMs % period) * travel / period) - headW;
+
+    // Fill breathes slightly while printing.
+    uint8_t fillPulse = 220 + (uint8_t)((phaseMs / 30) % 35);
+    lv_obj_set_style_bg_opa(fill, fillPulse, 0);
+
+    if (ghost) {
+      lv_obj_clear_flag(ghost, LV_OBJ_FLAG_HIDDEN);
+      lv_obj_set_size(ghost, ghostW, trackH);
+      lv_obj_set_pos(ghost, x - ghostW / 3, 0);
+      uint8_t gOpa = 50 + (uint8_t)((phaseMs / 25) % 55);
+      lv_obj_set_style_bg_opa(ghost, gOpa, 0);
+    }
+    if (flow) {
+      lv_obj_clear_flag(flow, LV_OBJ_FLAG_HIDDEN);
+      lv_obj_set_size(flow, headW, trackH);
+      lv_obj_set_pos(flow, x, 0);
+      uint8_t hOpa = 140 + (uint8_t)((phaseMs / 18) % 90);
+      lv_obj_set_style_bg_opa(flow, hOpa, 0);
+      lv_obj_set_style_bg_color(flow, C(0xFFFFFF), 0);
+    }
   } else {
-    lv_obj_add_flag(flow, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_style_bg_opa(fill, LV_OPA_COVER, 0);
+    if (ghost) lv_obj_add_flag(ghost, LV_OBJ_FLAG_HIDDEN);
+    if (flow) lv_obj_add_flag(flow, LV_OBJ_FLAG_HIDDEN);
   }
 }
 
@@ -697,7 +728,7 @@ static void tickPrintProgressAnim() {
         text = "ETA " + String(hours) + "h " + String(mins) + "m";
       }
       if (printReportedLayer >= 0 && printReportedTotalLayers > 0)
-        text += " · L" + String(printReportedLayer) + "/" + String(printReportedTotalLayers);
+        text += " | L" + String(printReportedLayer) + "/" + String(printReportedTotalLayers);
       lv_label_set_text(printEtaLabel, text.c_str());
     }
   }
@@ -705,10 +736,10 @@ static void tickPrintProgressAnim() {
   if (printProgressCapLabel && printAnimPrinting) {
     // Subtle caption pulse via layer hint.
     if (printReportedLayer >= 0 && printReportedTotalLayers > 0) {
-      String cap = "PROGRESS · LAYER " + String(printReportedLayer) + "/" + String(printReportedTotalLayers);
+      String cap = "PROGRESS | LAYER " + String(printReportedLayer) + "/" + String(printReportedTotalLayers);
       lv_label_set_text(printProgressCapLabel, cap.c_str());
     } else {
-      lv_label_set_text(printProgressCapLabel, "PROGRESS · PRINTING");
+      lv_label_set_text(printProgressCapLabel, "PROGRESS | PRINTING");
     }
   }
 }
@@ -1326,7 +1357,7 @@ void displayUpdatePrint(const BambuStatus &status) {
   if (printEtaLabel) {
     String eta = etaText(status.remainingMinutes);
     if (printStateIsActive(state) && status.layer >= 0 && status.totalLayers > 0)
-      eta += " · L" + String(status.layer) + "/" + String(status.totalLayers);
+      eta += " | L" + String(status.layer) + "/" + String(status.totalLayers);
     lv_label_set_text(printEtaLabel, eta.c_str());
   }
   if (printSpeedLabel) {
@@ -1334,11 +1365,12 @@ void displayUpdatePrint(const BambuStatus &status) {
     lv_label_set_text(printSpeedLabel, speed.c_str());
   }
   if (printProgressCapLabel) {
+    // ASCII only — Montserrat on LVGL has no middle-dot glyph (showed as □).
     if (printAnimPrinting && status.layer >= 0 && status.totalLayers > 0)
       lv_label_set_text(printProgressCapLabel,
-                        ("PROGRESS · LAYER " + String(status.layer) + "/" + String(status.totalLayers)).c_str());
+                        ("PROGRESS | LAYER " + String(status.layer) + "/" + String(status.totalLayers)).c_str());
     else if (printAnimPrinting)
-      lv_label_set_text(printProgressCapLabel, "PROGRESS · PRINTING");
+      lv_label_set_text(printProgressCapLabel, "PROGRESS | PRINTING");
     else
       lv_label_set_text(printProgressCapLabel, "PROGRESS");
   }

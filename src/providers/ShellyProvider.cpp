@@ -2,6 +2,7 @@
 #include "providers/HttpJson.h"
 #include "LoopWatch.h"
 #include <HTTPClient.h>
+#include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <ArduinoJson.h>
 #include <ctype.h>
@@ -52,9 +53,9 @@ void ShellyClient::setActive(bool active) {
     if (latest.status == "fetching") latest.status = "idle";
     return;
   }
-  // Force an immediate attempt when entering the print screen.
-  lastFetchMs = 0;
-  failBackoffMs = 1000;
+  // If we never got a reading, allow the next loop() tick to fetch. Do not call
+  // TLS here — stacking with Bambu/Cursor at screen-switch time caused refuses.
+  if (!latest.receivedAtMs) lastFetchMs = 0;
 }
 
 bool ShellyClient::fetch(bool verifyTls) {
@@ -121,80 +122,62 @@ bool ShellyClient::fetch(bool verifyTls) {
     return latest.ok;
   };
 
-  auto oneAttempt = [&](const char *method) -> bool {
-    // Skip cloud TLS when the radio is too weak — fails as -1 and stalls the UI.
-    if (WiFi.RSSI() < -85) {
-      latest.ok = false;
-      latest.lastHttpCode = -1;
-      latest.status = "wifi weak";
-      httpDiagRecord("shelly", -1, latest.status);
-      return false;
-    }
-    // Stack client (heap+delete after http.end previously panicked InstrFetchProhibited).
-    WiFiClientSecure client;
-    client.setInsecure();
-    client.setHandshakeTimeout(6);
-    HTTPClient http;
-    // Keep Shelly short so Bambu MQTT is not starved on the print screen.
-    http.setConnectTimeout(4000);
-    http.setTimeout(5000);
-    http.setReuse(false);
-    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  // Skip cloud TLS when the radio is marginal — -1 stalls and then poisons
+  // Cursor/Claude sockets into connection refused until the next WDT reboot.
+  if (WiFi.RSSI() != 0 && WiFi.RSSI() < -78) {
+    latest.ok = false;
+    latest.lastHttpCode = -1;
+    latest.status = "wifi weak";
+    httpDiagRecord("shelly", -1, latest.status);
+    failBackoffMs = min(max(failBackoffMs * 2, (uint32_t)60000UL), (uint32_t)600000UL);
+    return false;
+  }
 
-    String url = base;
-    bool okBegin = false;
-    if (strcmp(method, "GET") == 0) {
-      url += "?" + query;
-      okBegin = http.begin(client, url);
-    } else {
-      okBegin = http.begin(client, url);
-    }
-    if (!okBegin) {
-      latest.ok = false;
-      latest.status = "http begin failed";
-      latest.lastHttpCode = -1;
-      httpDiagRecord("shelly", -1, latest.status);
-      return false;
-    }
+  // Stack client (heap+delete after http.end previously panicked InstrFetchProhibited).
+  WiFiClientSecure client;
+  client.setInsecure();
+  client.setHandshakeTimeout(4);
+  HTTPClient http;
+  // One short GET only — a second POST attempt previously doubled TLS load.
+  http.setConnectTimeout(2500);
+  http.setTimeout(3500);
+  http.setReuse(false);
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
 
-    loopWatchPump();
-    int code;
-    if (strcmp(method, "GET") == 0) {
-      code = http.GET();
-    } else {
-      http.addHeader("Content-Type", "application/x-www-form-urlencoded");
-      code = http.POST(query);
-    }
-    String payload = (code > 0) ? http.getString() : String();
-    http.end();
-    loopWatchPump();
-    httpDiagRecord("shelly", code, payload.length() ? payload.substring(0, 96) : String(code));
+  String url = base + "?" + query;
+  loopWatchPump();
+  if (!http.begin(client, url)) {
+    latest.ok = false;
+    latest.status = "http begin failed";
+    latest.lastHttpCode = -1;
+    httpDiagRecord("shelly", -1, latest.status);
+    failBackoffMs = min(max(failBackoffMs * 2, (uint32_t)60000UL), (uint32_t)600000UL);
+    return false;
+  }
 
-    if (code != 200) {
-      latest.ok = false;
-      latest.lastHttpCode = code;
-      latest.status = "HTTP " + String(code);
-      Serial.printf("[shelly][ams] %s via %s\n", latest.status.c_str(), method);
-      return false;
-    }
-    return parsePayload(payload, code);
-  };
+  loopWatchPump();
+  int code = http.GET();
+  String payload = (code > 0) ? http.getString() : String();
+  http.end();
+  client.stop();
+  loopWatchPump();
+  httpDiagRecord("shelly", code, payload.length() ? payload.substring(0, 96) : String(code));
 
-  // Prefer a single GET; POST only if GET fails and we are not on the hot print path.
-  if (oneAttempt("GET")) {
-    failBackoffMs = 5000;
+  if (code != 200) {
+    latest.ok = false;
+    latest.lastHttpCode = code;
+    latest.status = "HTTP " + String(code);
+    Serial.printf("[shelly][ams] %s\n", latest.status.c_str());
+    // Transport fails need a long cool-down; retrying every few seconds wedges WiFi.
+    failBackoffMs = min(max(failBackoffMs * 2, (uint32_t)120000UL), (uint32_t)600000UL);
+    return false;
+  }
+
+  if (parsePayload(payload, code)) {
+    failBackoffMs = 60000;
     return true;
   }
-  if (!wantActive) {
-    yield();
-    delay(100);
-    yield();
-    if (oneAttempt("POST")) {
-      failBackoffMs = 5000;
-      return true;
-    }
-  }
-  failBackoffMs = min(failBackoffMs * 2, (uint32_t)60000);
+  failBackoffMs = min(max(failBackoffMs * 2, (uint32_t)120000UL), (uint32_t)600000UL);
   return false;
 }
 
@@ -205,12 +188,14 @@ bool ShellyClient::refreshNow(bool verifyTls) {
 
 void ShellyClient::loop(bool verifyTls) {
   if (!configured || !config.enabled) return;
-  // Background keepalive off-print; slower while print screen is active so MQTT stays responsive.
+  // First sample ~20s after boot (not during setup), then slow keepalive.
+  if (!latest.receivedAtMs && millis() < 20000UL) return;
+
   uint32_t interval = (uint32_t)config.pollSeconds * 1000UL;
   uint32_t floorMs = wantActive ? 90000UL : 120000UL;
   if (interval < floorMs) interval = floorMs;
-  if (latest.ok && wantActive && interval < 90000UL) interval = 90000UL;
-  if (!latest.ok && failBackoffMs < interval) interval = failBackoffMs;
+  if (!latest.ok) interval = max(interval, failBackoffMs ? failBackoffMs : (uint32_t)120000UL);
+  else interval = max(interval, failBackoffMs ? failBackoffMs : floorMs);
   if (lastFetchMs && (int32_t)(millis() - lastFetchMs) < (int32_t)interval) return;
   lastFetchMs = millis();
   fetch(verifyTls);

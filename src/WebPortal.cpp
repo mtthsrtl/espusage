@@ -330,8 +330,8 @@ body.page-wifi form,body.page-debug form,body.page-wifi .save-bar,body.page-debu
 </section>
 
 <section class="panel panel-shelly"><span class=chip>Leistung</span><h2>Shelly Power (Druck)</h2>
-<p class=lead>Wattanzeige für A1 und Filamenttrockner. Zuerst lokales Plug-RPC, sonst Shelly-Cloud mit dem AMS-Auth-Key (wichtig bei IoT-Isolation).</p>
-<label class=check><input type=checkbox name=power_on checked> Leistungsanzeige aktiv</label>
+<p class=lead>Wattanzeige für A1 und Filamenttrockner über lokales Plug-RPC. Kein Cloud-Fallback (schont TLS/Heap). A1 nur sichtbar, wenn die Plug-IP vom ESP erreichbar ist.</p>
+<label class=check><input type=checkbox name=power_on> Leistungsanzeige aktiv</label>
 <div class=row><div><label>A1-Drucker IP</label><input name=power_a1_ip value="192.168.178.27" autocomplete=off></div><div><label>A1 Geräte-ID</label><input name=power_a1_id value="e465b8b149b4" autocomplete=off></div></div>
 <div class=row><div><label>Trockner IP</label><input name=power_dry_ip value="192.168.178.197" autocomplete=off></div><div><label>Trockner Geräte-ID</label><input name=power_dry_id value="d0cf13c7fdc8" autocomplete=off></div></div>
 <div class=row><div><label>Abfrage alle … Sekunden</label><input name=power_poll type=number min=5 max=600 value=15></div><div><label>Kanal</label><input name=power_ch type=number min=0 max=3 value=0></div></div>
@@ -1078,7 +1078,19 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
    server.send_P(ok?200:500,"text/html",ok?OTA_SUCCESS_PAGE:OTA_FAILURE_PAGE);
    delay(750);
    if(ok)ESP.restart();
- },[]{HTTPUpload &u=server.upload();if(u.status==UPLOAD_FILE_START)Update.begin(UPDATE_SIZE_UNKNOWN,U_FLASH);else if(u.status==UPLOAD_FILE_WRITE)Update.write(u.buf,u.currentSize);else if(u.status==UPLOAD_FILE_END)Update.end(true);});
+ },[]{
+   HTTPUpload &u=server.upload();
+   if(u.status==UPLOAD_FILE_START){
+     Serial.printf("[ota] begin %s\n", u.filename.c_str());
+     Update.begin(UPDATE_SIZE_UNKNOWN,U_FLASH);
+   }else if(u.status==UPLOAD_FILE_WRITE){
+     Update.write(u.buf,u.currentSize);
+     loopWatchPump();
+   }else if(u.status==UPLOAD_FILE_END){
+     bool ok=Update.end(true);
+     Serial.printf("[ota] end ok=%d size=%u\n", ok, (unsigned)u.totalSize);
+   }
+ });
  server.onNotFound([](){if(isSetupMode){server.sendHeader("Location","http://192.168.4.1/",true);server.send(302,"text/plain","");}else server.send(404,"text/plain","Not found");});
  server.begin();
 }
