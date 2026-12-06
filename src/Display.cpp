@@ -73,10 +73,13 @@ static constexpr int PRINT_LINK_BAR_W = 4;
 static constexpr int PRINT_LINK_BAR_GAP = 3;
 static constexpr int PRINT_LINK_BAR_HEIGHTS[5] = {6, 9, 12, 15, 18};
 static lv_obj_t *printAmsHumidityLabel = nullptr, *printAmsTempLabel = nullptr, *printAmsBar = nullptr;
-static lv_obj_t *printPowerLabel = nullptr;
+static lv_obj_t *printPrinterPowerLabel = nullptr, *printDryerPowerLabel = nullptr;
+static lv_obj_t *printPrinterPowerBar = nullptr, *printDryerPowerBar = nullptr;
 static uint8_t printAmsOkMax = 32, printAmsGoodMax = 40, printAmsWarnMax = 45;
 static constexpr int PRINT_NOZZLE_BAR_X = 20, PRINT_NOZZLE_BAR_Y = 272, PRINT_NOZZLE_BAR_W = 200, PRINT_NOZZLE_BAR_H = 12;
 static constexpr int PRINT_NOZZLE_TEMP_MAX = 250;
+static constexpr int PRINT_PRINTER_POWER_MAX_W = 1300;
+static constexpr int PRINT_DRYER_POWER_MAX_W = 300;
 static uint8_t warningLevel = 70, criticalLevel = 90;
 static uint32_t backgroundColorValue = 0;
 static uint32_t overpaceColor = 0xDDF542, warningColor = 0xF0A020;
@@ -588,11 +591,18 @@ static void buildPrintScreen(uint32_t bg) {
   printAmsBar = makePrintBar(printScreen, 20, 400, 440, 22, 0x35D078);
   lv_bar_set_range(printAmsBar, 0, 100);
 
-  printPowerLabel = label(printScreen, "A1 --W  DRY --W", &lv_font_montserrat_12, C(0x6A7280));
-  lv_obj_set_pos(printPowerLabel, 20, 426);
+  printPrinterPowerLabel = label(printScreen, "A1 --W", &lv_font_montserrat_12, C(0x6A7280));
+  lv_obj_set_pos(printPrinterPowerLabel, 20, 424);
+  printPrinterPowerBar = makePrintBar(printScreen, 20, 440, 200, 6, 0x5B9BD5);
+  lv_bar_set_range(printPrinterPowerBar, 0, PRINT_PRINTER_POWER_MAX_W);
+
+  printDryerPowerLabel = label(printScreen, "DRY --W", &lv_font_montserrat_12, C(0x6A7280));
+  lv_obj_set_pos(printDryerPowerLabel, 250, 424);
+  printDryerPowerBar = makePrintBar(printScreen, 250, 440, 210, 6, 0xF0A020);
+  lv_bar_set_range(printDryerPowerBar, 0, PRINT_DRYER_POWER_MAX_W);
 
   printWifiLabel = label(printScreen, "WIFI --", &lv_font_montserrat_12, C(0xA0A8B4));
-  lv_obj_set_pos(printWifiLabel, 20, 448);
+  lv_obj_set_pos(printWifiLabel, 20, 454);
   {
     const int totalW = PRINT_LINK_BAR_COUNT * PRINT_LINK_BAR_W + (PRINT_LINK_BAR_COUNT - 1) * PRINT_LINK_BAR_GAP;
     const int maxH = PRINT_LINK_BAR_HEIGHTS[PRINT_LINK_BAR_COUNT - 1];
@@ -1155,14 +1165,37 @@ void displayUpdatePrint(const BambuStatus &status) {
       lv_bar_set_value(printAmsBar, status.amsHumidity >= 0 ? humidity : 0, LV_ANIM_OFF);
     }
   }
-  if (printPowerLabel) {
+  {
     auto wattsText = [](float w) -> String {
       if (w < 0) return "--";
       if (w < 10.0f) return String(w, 1);
       return String((int)lroundf(w));
     };
-    String text = "A1 " + wattsText(status.printerPowerW) + "W  DRY " + wattsText(status.dryerPowerW) + "W";
-    lv_label_set_text(printPowerLabel, text.c_str());
+    auto barValue = [](float w, int maxW) -> int {
+      if (w < 0) return 0;
+      return constrain((int)lroundf(w), 0, maxW);
+    };
+    auto barColor = [](float w, int maxW) -> uint32_t {
+      if (w < 0) return 0x3A424C;
+      float pct = w / (float)maxW;
+      if (pct < 0.55f) return 0x5B9BD5;
+      if (pct < 0.80f) return 0xF0A020;
+      return 0xE06C75;
+    };
+    if (printPrinterPowerLabel) {
+      lv_label_set_text(printPrinterPowerLabel, ("A1 " + wattsText(status.printerPowerW) + "W").c_str());
+    }
+    if (printPrinterPowerBar) {
+      lv_obj_set_style_bg_color(printPrinterPowerBar, C(barColor(status.printerPowerW, PRINT_PRINTER_POWER_MAX_W)), LV_PART_INDICATOR);
+      lv_bar_set_value(printPrinterPowerBar, barValue(status.printerPowerW, PRINT_PRINTER_POWER_MAX_W), LV_ANIM_OFF);
+    }
+    if (printDryerPowerLabel) {
+      lv_label_set_text(printDryerPowerLabel, ("DRY " + wattsText(status.dryerPowerW) + "W").c_str());
+    }
+    if (printDryerPowerBar) {
+      lv_obj_set_style_bg_color(printDryerPowerBar, C(barColor(status.dryerPowerW, PRINT_DRYER_POWER_MAX_W)), LV_PART_INDICATOR);
+      lv_bar_set_value(printDryerPowerBar, barValue(status.dryerPowerW, PRINT_DRYER_POWER_MAX_W), LV_ANIM_OFF);
+    }
   }
   if (printWifiLabel) {
     String wifi = "WIFI --";
