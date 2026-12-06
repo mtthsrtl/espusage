@@ -194,6 +194,7 @@ label{display:block;margin:12px 0 5px;color:#c5d0dc;font-weight:600}
 label.switch,label.check{display:flex;align-items:center;gap:12px;font-weight:600;margin:10px 0}
 label.check input{width:auto}
 input,select,textarea{width:100%;padding:11px 12px;border-radius:10px;border:1px solid #354153;background:var(--field);color:#fff}
+input.secret,textarea.secret{font:12px/1.45 ui-monospace,Consolas,monospace;word-break:break-all}
 input[type=checkbox]{width:auto}input[type=color]{padding:6px;height:44px}
 .row{display:flex;gap:12px}.row>div{flex:1}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
@@ -216,7 +217,7 @@ body.page-wifi form,body.page-debug form,body.page-wifi .save-bar,body.page-debu
 .setup .advanced,.setup form,.setup .nav,.setup .save-bar{display:none}.setup .panel-wifi{display:block!important}
 @media(max-width:760px){.grid,.row{display:block}.save-bar{position:static}}
 </style></head><body><div class=wrap>
-<div class=hero><div><h1>ESP Usage</h1><p id=intro>Homelab-Anzeige für Cursor, Codex, Claude und den Bambu-Drucker. Tippe auf das Display, um zwischen AI-Usage und Druckstatus zu wechseln.</p></div><div class=ver>Firmware <strong id=buildVersion>—</strong></div></div>
+<div class=hero><div><h1>ESP Usage</h1><p id=intro>Homelab-Anzeige für Cursor, Codex, Claude und den Bambu-Drucker. Tippe auf das Display, um zwischen AI-Usage und Druckstatus zu wechseln. Im LAN werden gespeicherte Tokens/Keys sichtbar vorausgefüllt.</p></div><div class=ver>Firmware <strong id=buildVersion>—</strong></div></div>
 <nav class=nav>
 <a href=/ data-page=general>Dienste</a>
 <a href=/display data-page=display>Anzeige</a>
@@ -229,7 +230,7 @@ body.page-wifi form,body.page-debug form,body.page-wifi .save-bar,body.page-debu
 <p class=lead>Netzwerk wählen oder manuell eintragen. Zugangsdaten liegen nur lokal im NVS des ESP32.</p>
 <div class=row><div><label for=networks>Gefundene Netze</label><select id=networks><option value="">Netze scannen…</option></select></div><button class=secondary type=button onclick=scan()>Erneut scannen</button></div>
 <label for=manual>SSID (auch versteckte Netze)</label><input id=manual maxlength=32 autocomplete=off>
-<label for=wifi_pw>WLAN-Passwort</label><input id=wifi_pw type=password maxlength=64 autocomplete=new-password>
+<label for=wifi_pw>WLAN-Passwort</label><input class=secret id=wifi_pw name=wifi_pw maxlength=64 autocomplete=off spellcheck=false>
 <button type=button onclick=saveWifi()>WLAN speichern &amp; neu starten</button>
 <button class=danger type=button onclick=resetWifi()>WLAN löschen (Setup-Modus)</button>
 <p class=msg id=wifiMsg></p></section>
@@ -251,16 +252,16 @@ body.page-wifi form,body.page-debug form,body.page-wifi .save-bar,body.page-debu
 <label class=check><input type=checkbox name=codex_on> Codex aktiv</label>
 <label class=switch><input type=checkbox name=codex_credits_fallback><span>Bei erschöpftem Limit auf Credits umschalten</span></label>
 <p class=hint>Wenn 5h- oder Wochenlimit leer ist, zeigt die Zeile Credits und springt nach dem Reset zurück.</p>
-<label>Access-Token (leer = behalten)</label>
-<input type=password name=codex_tok autocomplete=new-password>
-<p class=hint>Lokal kopieren:</p>
+<label>Access-Token</label>
+<input class=secret name=codex_tok autocomplete=off spellcheck=false>
+<p class=hint>Lokal kopieren oder sync-tokens.ps1:</p>
 <pre class=command>(Get-Content "$env:USERPROFILE\.codex\auth.json" -Raw | ConvertFrom-Json).tokens.access_token | Set-Clipboard</pre>
-<label>Account-ID optional (leer = behalten)</label>
-<input type=password name=codex_acct autocomplete=off>
+<label>Account-ID (optional)</label>
+<input class=secret name=codex_acct autocomplete=off spellcheck=false>
 <pre class=command>(Get-Content "$env:USERPROFILE\.codex\auth.json" -Raw | ConvertFrom-Json).tokens.account_id | Set-Clipboard</pre>
-<label>API-Key für Token-Webhook (leer = behalten)</label>
-<input type=password name=token_api_key autocomplete=new-password minlength=12>
-<p class=hint>Nur außerhalb des Heimnetzes nötig. Empfohlen: <code>powershell -File tools\sync-tokens.ps1</code> (setzt Codex, Cursor und Claude in einem Rutsch).</p>
+<label>API-Key für Token-Webhook</label>
+<input class=secret name=token_api_key autocomplete=off spellcheck=false>
+<p class=hint>Im Heimnetz meist unnötig. Empfohlen: <code>powershell -File tools\sync-tokens.ps1</code>.</p>
 <label>Eigene Limit-URL (leer = Codex-App-Token)</label>
 <input name=codex_url placeholder="optional">
 </section>
@@ -270,11 +271,11 @@ body.page-wifi form,body.page-debug form,body.page-wifi .save-bar,body.page-debu
 <label class=check><input type=checkbox name=claude_on> Claude aktiv</label>
 <p><button class=secondary type=button onclick=claudeGoogleLogin()>Claude-Code-Login öffnen</button></p>
 <p id=claudeLoginMsg class=msg></p>
-<label>OAuth Access-Token (leer = behalten)</label>
-<input type=password name=claude_tok autocomplete=new-password>
-<p class=hint>Ein-Klick-Sync vom PC:</p>
-<pre class=command>.\tools\sync-tokens.ps1</pre>
-<p class=hint>Erstes OAuth-Setup: <code>.\tools\claude-google-login.ps1</code>. Wenn Refresh scheitert: einmal in Claude Code mit Google anmelden, Helper erneut.</p>
+<label>OAuth Access-Token</label>
+<input class=secret name=claude_tok autocomplete=off spellcheck=false>
+<label>Organisation / Account-ID (optional)</label>
+<input class=secret name=claude_acct autocomplete=off spellcheck=false>
+<p class=hint>Ein-Klick-Sync: <code>.\tools\sync-tokens.ps1</code> · Erstes OAuth: <code>.\tools\claude-google-login.ps1</code></p>
 </section>
 
 <section class="panel panel-general"><span class=chip>AI · Cursor</span><h2>Cursor</h2>
@@ -282,11 +283,10 @@ body.page-wifi form,body.page-debug form,body.page-wifi .save-bar,body.page-debu
 <label class=check><input type=checkbox name=cursor_on> Cursor aktiv</label>
 <label>Usage-URL</label>
 <input name=cursor_url value="https://cursor.com/api/usage-summary">
-<label>Access-Token (leer = behalten)</label>
-<input type=password name=cursor_tok autocomplete=new-password>
-<p class=hint>Token lokal aus der Cursor-App lesen (oder via sync-tokens.ps1):</p>
+<label>Access-Token</label>
+<input class=secret name=cursor_tok autocomplete=off spellcheck=false>
+<p class=hint>Lokal aus der Cursor-App oder via sync-tokens.ps1:</p>
 <pre class=command>python -c "import os,sqlite3; db=os.path.join(os.environ['APPDATA'],r'Cursor\User\globalStorage\state.vscdb'); print(sqlite3.connect(db).execute('SELECT value FROM ItemTable WHERE key=''cursorAuth/accessToken''').fetchone()[0])" | Set-Clipboard</pre>
-<p class=hint>Tokens wie Passwörter behandeln — nur im vertrauenswürdigen Heimnetz verwenden.</p>
 </section>
 
 <section class="panel panel-general"><span class=chip>Drucker</span><h2>Bambu Lab A1</h2>
@@ -298,16 +298,18 @@ body.page-wifi form,body.page-debug form,body.page-wifi .save-bar,body.page-debu
 <select name=bambu_region><option value=global>Global</option><option value=cn>China</option></select>
 <label>Bambu-Konto (E-Mail)</label>
 <input name=bambu_acct type=email autocomplete=username placeholder="du@example.com">
-<label>Passwort (leer = behalten; ESP-Login oft blockiert)</label>
-<input type=password name=bambu_pw autocomplete=current-password>
+<label>Passwort (ESP-Login oft blockiert — besser PC-Skript)</label>
+<input class=secret name=bambu_pw autocomplete=off spellcheck=false>
 <label>E-Mail-Code (nur wenn Bambu danach fragt)</label>
 <input name=bambu_vcode autocomplete=one-time-code placeholder="6-stelliger Code">
 <label>Drucker-Seriennummer</label>
 <input name=bambu_serial autocomplete=off>
 <label>Lokale Drucker-IP (nur Lokal-Modus)</label>
 <input name=bambu_host autocomplete=off placeholder="z. B. 192.168.178.50">
-<label>Lokaler Access-Code (leer = behalten)</label>
-<input type=password name=bambu_code autocomplete=new-password>
+<label>Lokaler Access-Code</label>
+<input class=secret name=bambu_code autocomplete=off spellcheck=false>
+<label>Cloud-Session-Token</label>
+<input class=secret name=bambu_token autocomplete=off spellcheck=false>
 <p class=hint>PC-Helper: <code>.\tools\bambu-cloud-login.ps1</code> · API: <code>/api/view?screen=usage|print|toggle</code></p>
 </section>
 
@@ -320,8 +322,8 @@ body.page-wifi form,body.page-debug form,body.page-wifi .save-bar,body.page-debu
 <input name=shelly_id value="XB137192906598743" autocomplete=off>
 <label>Geräte-MAC (optional)</label>
 <input name=shelly_mac value="7c:c6:b6:76:a9:57" autocomplete=off>
-<label>Cloud Auth-Key (leer = behalten)</label>
-<input type=password name=shelly_key autocomplete=new-password>
+<label>Cloud Auth-Key</label>
+<input class=secret name=shelly_key autocomplete=off spellcheck=false>
 <p class=hint>Farben nach relativer Feuchte: grün / hellgrün / orange / rot.</p>
 <div class=row><div><label>Grün unter %</label><input name=shelly_ok type=number min=1 max=98 value=32></div><div><label>Hellgrün unter %</label><input name=shelly_good type=number min=2 max=99 value=40></div></div>
 <div class=row><div><label>Orange unter % (sonst rot)</label><input name=shelly_warn type=number min=3 max=100 value=45></div><div><label>Abfrage alle … Sekunden</label><input name=shelly_poll type=number min=15 max=3600 value=60></div></div>
@@ -344,8 +346,8 @@ body.page-wifi form,body.page-debug form,body.page-wifi .save-bar,body.page-debu
 <div class=row><div><label>Port</label><input name=mqtt_port type=number min=1 max=65535 value=1883></div><div><label>Topic-Prefix</label><input name=mqtt_prefix value=espusage></div></div>
 <label>Benutzername (optional)</label>
 <input name=mqtt_user autocomplete=username>
-<label>Passwort (leer = behalten)</label>
-<input name=mqtt_pw type=password autocomplete=new-password>
+<label>Passwort</label>
+<input class=secret name=mqtt_pw autocomplete=off spellcheck=false>
 </section>
 
 <section class="panel panel-general"><h2>Firmware-Update</h2>
@@ -439,7 +441,15 @@ function claudeGoogleLogin(){window.open('https://claude.ai/code','claude_login'
 async function loadUsage(){try{let r=await fetch('/api/usage'),u=await r.json();if(u.ready){renderCursor(u.cursor);renderCodex(u.codex);renderClaude(u.claude||{})}}catch(e){q('#cursorMain').textContent=q('#codexMain').textContent=q('#claudeMain').textContent='Nicht erreichbar'}}
 const hx=n=>'0x'+Number(n||0).toString(16).toUpperCase().padStart(2,'0');
 async function loadTouch(){try{let r=await fetch('/api/touch',{cache:'no-store'}),t=await r.json(),working=t.point_frames>0||t.tap_events>0;q('#touchMain').textContent=t.status;q('#touchMain').className='usage-main '+(working?'ok':'bad');q('#touchDetail').textContent=`Controller: ${t.controller}${t.address?' @ '+hx(t.address):''}\nI2C: SDA ${t.sda}, SCL ${t.scl} | Geräte: ${t.bus_devices}\nDisplay: 480×480\nLVGL callbacks: ${t.callback_calls} | Fallback: ${t.fallback_reads} | Polls: ${t.polls}\nGesten down/up/tap/toggle: ${t.down_events}/${t.up_events}/${t.tap_events}/${t.toggle_events}\nLetztes Event: ${t.last_event} @ ${t.last_event_ms} ms\nAnsicht: ${t.remaining_view?'Rest':'Verbrauch'} | Screen-Toggle zählt unter toggle`;}catch(e){q('#touchMain').textContent='Touch-Diagnose nicht verfügbar';q('#touchMain').className='usage-main bad'}}
-fetch('/api/status').then(r=>r.json()).then(s=>{if(s.setup_mode){document.body.classList.add('setup');q('#intro').textContent='Setup-Modus: WLAN wählen, dann speichern.';}else if(s.ssid){q('#manual').value=s.ssid}q('[name=codex_on]').checked=!!s.codex_configured;q('[name=codex_credits_fallback]').checked=!!s.codex_credits_fallback;q('[name=cursor_on]').checked=!!s.cursor_configured;q('[name=claude_on]').checked=!!s.claude_configured;q('[name=codex_url]').value=s.codex_endpoint||'';q('[name=cursor_url]').value=s.cursor_endpoint||'https://cursor.com/api/usage-summary';q('[name=bambu_on]').checked=!!s.bambu_configured;q('[name=bambu_mode]').value=s.bambu_mode||'cloud';q('[name=bambu_region]').value=s.bambu_region||'global';q('[name=bambu_serial]').value=s.bambu_serial||'';q('[name=bambu_host]').value=s.bambu_host||'';q('[name=bambu_acct]').value=s.bambu_account||'';q('[name=shelly_on]').checked=!!s.shelly_enabled;q('[name=shelly_srv]').value=s.shelly_server||'';q('[name=shelly_id]').value=s.shelly_id||'XB137192906598743';q('[name=shelly_mac]').value=s.shelly_mac||'7c:c6:b6:76:a9:57';q('[name=shelly_ok]').value=s.shelly_ok_max||32;q('[name=shelly_good]').value=s.shelly_good_max||40;q('[name=shelly_warn]').value=s.shelly_warn_max||45;q('[name=shelly_poll]').value=s.shelly_poll_seconds||60;q('[name=power_on]').checked=s.power_enabled!==false;q('[name=power_a1_ip]').value=s.power_a1_ip||'192.168.178.27';q('[name=power_a1_id]').value=s.power_a1_id||'e465b8b149b4';q('[name=power_dry_ip]').value=s.power_dry_ip||'192.168.178.197';q('[name=power_dry_id]').value=s.power_dry_id||'d0cf13c7fdc8';q('[name=power_poll]').value=s.power_poll_seconds||15;q('[name=power_ch]').value=s.power_channel||0;q('[name=mqtt_on]').checked=!!s.mqtt_enabled;q('[name=mqtt_disc]').checked=s.mqtt_discovery!==false;q('[name=mqtt_host]').value=s.mqtt_host||'';q('[name=mqtt_port]').value=s.mqtt_port||1883;q('[name=mqtt_prefix]').value=s.mqtt_prefix||'espusage';q('[name=mqtt_user]').value=s.mqtt_user||'';q('[name=display_style]').value=s.display_style||'panels';q('[name=display_mode]').value=s.display_mode||'used';q('[name=pace_indicator_color]').value=s.pace_indicator_color||'#FFFFFF';q('[name=pace_indicator_glow_color]').value=s.pace_indicator_glow_color||s.pace_indicator_color||'#FFFFFF';q('[name=pace_indicator_glow]').checked=!!s.pace_indicator_glow;q('[name=display_off_enabled]').checked=!!s.display_off_enabled;q('[name=display_off_from]').value=s.display_off_from||'22:00';q('[name=display_off_until]').value=s.display_off_until||'07:00';q('[name=automatic_reboot_enabled]').checked=!!s.automatic_reboot_enabled;q('[name=automatic_reboot_hours]').value=s.automatic_reboot_hours||2;q('[name=host]').value=s.hostname||'espusage';q('[name=bright]').value=s.brightness||85;q('[name=refresh]').value=s.refresh_minutes||5;q('[name=overpace_color]').value=s.overpace_color||'#DDF542';q('[name=warning_color]').value=s.warning_color||'#F0A020';q('[name=warning]').value=s.warning_percent||70;q('[name=critical]').value=s.critical_percent||90;q('[name=background_color]').value=s.background_color||'#000000';const ver=s.version||'—';if(q('#buildVersion'))q('#buildVersion').textContent=ver;if(q('#buildVersionOta'))q('#buildVersionOta').textContent=ver;if(s.setup_mode||page==='wifi')scan();if(page==='debug'){loadUsage();loadTouch();setInterval(loadUsage,15000);setInterval(loadTouch,2000)}}).catch(()=>{q('#intro').textContent='Status nicht erreichbar. Seite neu laden.';});
+fetch('/api/status').then(r=>r.json()).then(s=>{if(s.setup_mode){document.body.classList.add('setup');q('#intro').textContent='Setup-Modus: WLAN wählen, dann speichern.';}else if(s.ssid){q('#manual').value=s.ssid}q('[name=codex_on]').checked=!!s.codex_configured;q('[name=codex_credits_fallback]').checked=!!s.codex_credits_fallback;q('[name=cursor_on]').checked=!!s.cursor_configured;q('[name=claude_on]').checked=!!s.claude_configured;q('[name=codex_url]').value=s.codex_endpoint||'';q('[name=cursor_url]').value=s.cursor_endpoint||'https://cursor.com/api/usage-summary';q('[name=bambu_on]').checked=!!s.bambu_configured;q('[name=bambu_mode]').value=s.bambu_mode||'cloud';q('[name=bambu_region]').value=s.bambu_region||'global';q('[name=bambu_serial]').value=s.bambu_serial||'';q('[name=bambu_host]').value=s.bambu_host||'';q('[name=bambu_acct]').value=s.bambu_account||'';q('[name=shelly_on]').checked=!!s.shelly_enabled;q('[name=shelly_srv]').value=s.shelly_server||'';q('[name=shelly_id]').value=s.shelly_id||'XB137192906598743';q('[name=shelly_mac]').value=s.shelly_mac||'7c:c6:b6:76:a9:57';q('[name=shelly_ok]').value=s.shelly_ok_max||32;q('[name=shelly_good]').value=s.shelly_good_max||40;q('[name=shelly_warn]').value=s.shelly_warn_max||45;q('[name=shelly_poll]').value=s.shelly_poll_seconds||60;q('[name=power_on]').checked=s.power_enabled!==false;q('[name=power_a1_ip]').value=s.power_a1_ip||'192.168.178.27';q('[name=power_a1_id]').value=s.power_a1_id||'e465b8b149b4';q('[name=power_dry_ip]').value=s.power_dry_ip||'192.168.178.197';q('[name=power_dry_id]').value=s.power_dry_id||'d0cf13c7fdc8';q('[name=power_poll]').value=s.power_poll_seconds||15;q('[name=power_ch]').value=s.power_channel||0;q('[name=mqtt_on]').checked=!!s.mqtt_enabled;q('[name=mqtt_disc]').checked=s.mqtt_discovery!==false;q('[name=mqtt_host]').value=s.mqtt_host||'';q('[name=mqtt_port]').value=s.mqtt_port||1883;q('[name=mqtt_prefix]').value=s.mqtt_prefix||'espusage';q('[name=mqtt_user]').value=s.mqtt_user||'';q('[name=display_style]').value=s.display_style||'panels';q('[name=display_mode]').value=s.display_mode||'used';q('[name=pace_indicator_color]').value=s.pace_indicator_color||'#FFFFFF';q('[name=pace_indicator_glow_color]').value=s.pace_indicator_glow_color||s.pace_indicator_color||'#FFFFFF';q('[name=pace_indicator_glow]').checked=!!s.pace_indicator_glow;q('[name=display_off_enabled]').checked=!!s.display_off_enabled;q('[name=display_off_from]').value=s.display_off_from||'22:00';q('[name=display_off_until]').value=s.display_off_until||'07:00';q('[name=automatic_reboot_enabled]').checked=!!s.automatic_reboot_enabled;q('[name=automatic_reboot_hours]').value=s.automatic_reboot_hours||2;q('[name=host]').value=s.hostname||'espusage';q('[name=bright]').value=s.brightness||85;q('[name=refresh]').value=s.refresh_minutes||5;q('[name=overpace_color]').value=s.overpace_color||'#DDF542';q('[name=warning_color]').value=s.warning_color||'#F0A020';q('[name=warning]').value=s.warning_percent||70;q('[name=critical]').value=s.critical_percent||90;q('[name=background_color]').value=s.background_color||'#000000';
+const setVal=(n,v)=>{const el=q(n);if(el&&v!=null)el.value=v};
+if(s.secrets_visible){
+  setVal('[name=codex_tok]',s.codex_token);setVal('[name=codex_acct]',s.codex_account);setVal('[name=token_api_key]',s.token_api_key);
+  setVal('[name=cursor_tok]',s.cursor_token);setVal('[name=claude_tok]',s.claude_token);setVal('[name=claude_acct]',s.claude_org);
+  setVal('[name=bambu_pw]',s.bambu_password);setVal('[name=bambu_code]',s.bambu_code);setVal('[name=bambu_token]',s.bambu_token);
+  setVal('[name=shelly_key]',s.shelly_key);setVal('[name=mqtt_pw]',s.mqtt_password);setVal('#wifi_pw',s.wifi_password);
+}
+const ver=s.version||'—';if(q('#buildVersion'))q('#buildVersion').textContent=ver;if(q('#buildVersionOta'))q('#buildVersionOta').textContent=ver;if(s.setup_mode||page==='wifi')scan();if(page==='debug'){loadUsage();loadTouch();setInterval(loadUsage,15000);setInterval(loadTouch,2000)}}).catch(()=>{q('#intro').textContent='Status nicht erreichbar. Seite neu laden.';});
 </script></body></html>)HTML";
 
 static void addWindowJson(JsonObject target, const UsageWindow &window) {
@@ -571,6 +581,22 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
    d["shelly_enabled"]=cfg->shelly.enabled; d["shelly_configured"]=cfg->shelly.enabled&&cfg->shelly.server.length()>0&&cfg->shelly.authKey.length()>0;
    d["shelly_server"]=cfg->shelly.server; d["shelly_id"]=cfg->shelly.deviceId; d["shelly_mac"]=cfg->shelly.mac;
    d["shelly_key_stored"]=cfg->shelly.authKey.length()>0;
+   // Homelab: show stored secrets in the LAN web UI (no external exposure).
+   d["secrets_visible"]=isPrivateLanClient();
+   if(isPrivateLanClient()){
+     d["codex_token"]=cfg->codex.token;
+     d["codex_account"]=cfg->codex.accountId;
+     d["token_api_key"]=cfg->tokenApiKey;
+     d["cursor_token"]=cfg->cursor.token;
+     d["claude_token"]=cfg->claude.token;
+     d["claude_org"]=cfg->claude.accountId;
+     d["bambu_password"]=cfg->bambu.password;
+     d["bambu_code"]=cfg->bambu.accessCode;
+     d["bambu_token"]=cfg->bambu.cloudToken;
+     d["shelly_key"]=cfg->shelly.authKey;
+     d["mqtt_password"]=cfg->mqtt.password;
+     d["wifi_password"]=cfg->wifiPassword;
+   }
    d["shelly_ok_max"]=cfg->shelly.okMax; d["shelly_good_max"]=cfg->shelly.goodMax; d["shelly_warn_max"]=cfg->shelly.warnMax;
    d["shelly_poll_seconds"]=cfg->shelly.pollSeconds;
    d["power_enabled"]=cfg->power.enabled;
@@ -984,6 +1010,7 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
    String bambuPw=server.arg("bambu_pw"); if(bambuPw.length())cfg->bambu.password=bambuPw;
    cfg->bambu.verifyCode=server.arg("bambu_vcode"); cfg->bambu.verifyCode.trim();
    String bambuCode=server.arg("bambu_code"); bambuCode.trim(); if(bambuCode.length())cfg->bambu.accessCode=bambuCode;
+   String bambuToken=server.arg("bambu_token"); bambuToken.trim(); if(bambuToken.length())cfg->bambu.cloudToken=bambuToken;
    cfg->shelly.enabled=server.hasArg("shelly_on");
    cfg->shelly.server=server.arg("shelly_srv"); cfg->shelly.server.trim();
    if(cfg->shelly.server.startsWith("https://"))cfg->shelly.server.remove(0,8);
