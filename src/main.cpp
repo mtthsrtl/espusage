@@ -391,10 +391,7 @@ static bool connectWifi(){
     if(WiFi.status()!=WL_CONNECTED){Serial.printf("[wifi][station] Attempt %u failed, status=%d, reason=%u\n",attempt,(int)WiFi.status(),lastDisconnectReason);WiFi.disconnect(false,false);delay(300);}
   }
   if(WiFi.status()==WL_CONNECTED){
-    String ip=WiFi.localIP().toString();Serial.printf("[wifi][station] Connected. DHCP IP: %s, RSSI: %d dBm, channel: %d\n",ip.c_str(),WiFi.RSSI(),WiFi.channel());
-    // Pin public DNS — UniFi DHCP DNS was intermittently failing TLS (start_ssl_client -1).
-    WiFi.config(WiFi.localIP(), WiFi.gatewayIP(), WiFi.subnetMask(), IPAddress(1,1,1,1), IPAddress(8,8,8,8));
-    Serial.printf("[wifi][dns] %s / %s\n", WiFi.dnsIP(0).toString().c_str(), WiFi.dnsIP(1).toString().c_str());
+    String ip=WiFi.localIP().toString();Serial.printf("[wifi][station] Connected. DHCP IP: %s, RSSI: %d dBm, channel: %d dns=%s\n",ip.c_str(),WiFi.RSSI(),WiFi.channel(),WiFi.dnsIP().toString().c_str());
     bool mdns=MDNS.begin(config.hostname);Serial.printf("[wifi] mDNS: http://%s.local/ (%s)\n",config.hostname.c_str(),mdns?"ready":"failed");
     configTime(0,0,"pool.ntp.org","time.cloudflare.com");setenv("TZ",DISPLAY_TIMEZONE,1);tzset();startupNetworkText=ip;startupNetworkConnected=true;return true;
   }else{
