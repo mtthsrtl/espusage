@@ -67,6 +67,13 @@ static const char *resetReasonName(esp_reset_reason_t reason) {
   }
 }
 static volatile uint8_t lastDisconnectReason=0;
+static volatile bool wifiLostEvent=false;
+static bool wifiEverConnected=false;
+static bool wifiWasConnected=false;
+static uint32_t wifiNextReconnectMs=0;
+static uint32_t wifiReconnectBackoffMs=2000;
+static uint8_t wifiReconnectFailures=0;
+static uint32_t wifiLastStatusLogMs=0;
 static String startupNetworkText="STARTING"; static bool startupNetworkConnected=false;
 static constexpr const char *DISPLAY_TIMEZONE = "CET-1CEST,M3.5.0/2,M10.5.0/3";
 static bool displayScheduledOff = false, displayClockWarningLogged = false;
@@ -391,6 +398,71 @@ static void startRecoveryAp(const char *name){
   Serial.printf("[wifi][setup] Portal: http://%s/\n",WiFi.softAPIP().toString().c_str());
   startupNetworkText=String(name).indexOf("Setup")>=0?"SETUP 192.168.4.1":"RECOVERY 192.168.4.1";startupNetworkConnected=false;
 }
+static void onWifiConnected(){
+  String ip=WiFi.localIP().toString();
+  Serial.printf("[wifi][station] Connected. DHCP IP: %s, RSSI: %d dBm, channel: %d dns=%s\n",
+                ip.c_str(),WiFi.RSSI(),WiFi.channel(),WiFi.dnsIP().toString().c_str());
+  WiFi.setSleep(false);
+  MDNS.end();
+  bool mdns=MDNS.begin(config.hostname);
+  Serial.printf("[wifi] mDNS: http://%s.local/ (%s)\n",config.hostname.c_str(),mdns?"ready":"failed");
+  configTime(0,0,"pool.ntp.org","time.cloudflare.com");
+  setenv("TZ",DISPLAY_TIMEZONE,1);tzset();
+  startupNetworkText=ip;startupNetworkConnected=true;
+  wifiEverConnected=true;wifiWasConnected=true;wifiLostEvent=false;
+  wifiReconnectBackoffMs=2000;wifiReconnectFailures=0;wifiNextReconnectMs=0;
+  httpTransportClear();
+  displaySetNetwork(ip,true);
+}
+
+static void maintainWifi(){
+  if(!config.wifiProvisioned || !config.wifiSsid.length()) return;
+  const bool connected=WiFi.status()==WL_CONNECTED;
+  if(connected){
+    if(!wifiWasConnected) onWifiConnected();
+    else if(!wifiLastStatusLogMs || millis()-wifiLastStatusLogMs>=60000UL){
+      wifiLastStatusLogMs=millis();
+      Serial.printf("[wifi][station] OK ip=%s rssi=%d ch=%d\n",
+                    WiFi.localIP().toString().c_str(),WiFi.RSSI(),WiFi.channel());
+    }
+    // Re-assert no modem sleep; some stacks re-enable it after roam/reconnect.
+    static uint32_t lastSleepGuardMs=0;
+    if(!lastSleepGuardMs || millis()-lastSleepGuardMs>=30000UL){
+      lastSleepGuardMs=millis();
+      WiFi.setSleep(false);
+    }
+    return;
+  }
+
+  if(wifiWasConnected || wifiLostEvent){
+    wifiWasConnected=false;wifiLostEvent=false;
+    startupNetworkConnected=false;
+    startupNetworkText="WIFI LOST";
+    displaySetNetwork(startupNetworkText,false);
+    if(!httpTransportCoolingDown()) httpTransportTrip("wifi-lost");
+    Serial.printf("[wifi][station] Link down, reason=%u — pausing HTTPS\n",lastDisconnectReason);
+    wifiNextReconnectMs=millis()+wifiReconnectBackoffMs;
+  }
+
+  if(wifiNextReconnectMs && (int32_t)(millis()-wifiNextReconnectMs)<0) return;
+  wifiNextReconnectMs=millis()+wifiReconnectBackoffMs;
+
+  Serial.printf("[wifi][station] Reconnect attempt (backoff=%lus, fails=%u, reason=%u)\n",
+                (unsigned long)(wifiReconnectBackoffMs/1000UL),wifiReconnectFailures,lastDisconnectReason);
+  WiFi.setSleep(false);
+  WiFi.setAutoReconnect(true);
+  if(wifiReconnectFailures>=3){
+    WiFi.disconnect(false,false);
+    delay(50);
+    WiFi.begin(config.wifiSsid.c_str(),config.wifiPassword.c_str());
+  }else{
+    WiFi.reconnect();
+  }
+  if(wifiReconnectFailures<12) wifiReconnectFailures++;
+  if(wifiReconnectBackoffMs<60000UL) wifiReconnectBackoffMs=wifiReconnectBackoffMs*2;
+  if(wifiReconnectBackoffMs>60000UL) wifiReconnectBackoffMs=60000UL;
+}
+
 static bool connectWifi(){
   Serial.println("[wifi][nvs] Loading Wi-Fi credentials");
   if(!config.wifiProvisioned || !config.wifiSsid.length()){
@@ -398,8 +470,16 @@ static bool connectWifi(){
   }
   Serial.printf("[wifi][nvs] Credentials found for SSID '%s'\n",config.wifiSsid.c_str());
   WiFi.persistent(false);WiFi.mode(WIFI_STA);WiFi.setSleep(false);WiFi.setAutoReconnect(true);
+  // Prefer a stronger TX budget on marginal AP links (~-75..-85 dBm).
+  WiFi.setTxPower(WIFI_POWER_19_5dBm);
   WiFi.onEvent([](WiFiEvent_t event,WiFiEventInfo_t info){
-    if(event==ARDUINO_EVENT_WIFI_STA_DISCONNECTED){lastDisconnectReason=info.wifi_sta_disconnected.reason;Serial.printf("[wifi][station] Disconnected, reason=%u\n",lastDisconnectReason);}
+    if(event==ARDUINO_EVENT_WIFI_STA_DISCONNECTED){
+      lastDisconnectReason=info.wifi_sta_disconnected.reason;
+      wifiLostEvent=true;
+      Serial.printf("[wifi][station] Disconnected, reason=%u\n",lastDisconnectReason);
+    }else if(event==ARDUINO_EVENT_WIFI_STA_GOT_IP){
+      Serial.println("[wifi][station] GOT_IP");
+    }
   });
   WiFi.setHostname(config.hostname.c_str());
   for(uint8_t attempt=1;attempt<=3&&WiFi.status()!=WL_CONNECTED;attempt++){
@@ -408,9 +488,8 @@ static bool connectWifi(){
     if(WiFi.status()!=WL_CONNECTED){Serial.printf("[wifi][station] Attempt %u failed, status=%d, reason=%u\n",attempt,(int)WiFi.status(),lastDisconnectReason);WiFi.disconnect(false,false);delay(300);}
   }
   if(WiFi.status()==WL_CONNECTED){
-    String ip=WiFi.localIP().toString();Serial.printf("[wifi][station] Connected. DHCP IP: %s, RSSI: %d dBm, channel: %d dns=%s\n",ip.c_str(),WiFi.RSSI(),WiFi.channel(),WiFi.dnsIP().toString().c_str());
-    bool mdns=MDNS.begin(config.hostname);Serial.printf("[wifi] mDNS: http://%s.local/ (%s)\n",config.hostname.c_str(),mdns?"ready":"failed");
-    configTime(0,0,"pool.ntp.org","time.cloudflare.com");setenv("TZ",DISPLAY_TIMEZONE,1);tzset();startupNetworkText=ip;startupNetworkConnected=true;return true;
+    onWifiConnected();
+    return true;
   }else{
     Serial.printf("[wifi][station] All attempts failed, status=%d, last reason=%u\n",(int)WiFi.status(),lastDisconnectReason);
     if(lastDisconnectReason==15)Serial.println("[wifi][station] reason=15: WPA 4-way handshake timeout; check password/security mode");
@@ -484,6 +563,7 @@ void setup(){
 }
 void loop(){
   loopWatchTick("idle");
+  maintainWifi();
   displayLoop(); webLoop(); updateDisplayPower(); updateAutomaticReboot();
   haMqttLoop();
 
@@ -606,7 +686,7 @@ void loop(){
     bambu.loop();
     bambu.loop();
     // Skip Shelly cloud TLS while WiFi is marginal or a global transport cool-down is active.
-    if (!httpTransportCoolingDown() && (WiFi.RSSI() == 0 || WiFi.RSSI() >= -78)) {
+    if (!httpTransportCoolingDown() && (WiFi.RSSI() == 0 || WiFi.RSSI() >= -82)) {
       loopWatchTick("shelly");
       shelly.loop(config.verifyTls);
     }
