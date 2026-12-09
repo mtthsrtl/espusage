@@ -15,3 +15,10 @@ void httpDiagReset();
 void httpDiagRecord(const char *label, int code, const String &detail);
 void httpDiagFill(JsonArray out);
 
+// Global HTTPS cool-down after connection refused / hard transport failures.
+// Prevents Cursor/Claude/Shelly from hammering a wedged WiFi socket pool.
+bool httpTransportCoolingDown();
+uint32_t httpTransportCooldownRemainingMs();
+void httpTransportTrip(const char *reason);
+void httpTransportClear();
+

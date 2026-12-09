@@ -9,3 +9,5 @@ void loopWatchSetPump(void (*fn)());
 void loopWatchPump();
 void loopWatchTick(const char *phase);
 void loopWatchFill(JsonObject out);
+uint32_t loopWatchMaxGapMs();
+uint32_t loopWatchStallCount();

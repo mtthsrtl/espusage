@@ -1,5 +1,7 @@
 #include "Display.h"
 #include "ProviderIcons.h"
+#include "LoopWatch.h"
+#include "providers/HttpJson.h"
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
 #include <Wire.h>
@@ -1195,6 +1197,34 @@ void displayBegin(const AppConfig &config) {
   renderAll();
 }
 
+static void touchHealAfterStall() {
+  static uint32_t lastHealMs = 0;
+  static uint32_t lastSeenStallCount = 0;
+  uint32_t now = millis();
+  if (now - lastHealMs < 8000UL) return;
+
+  const bool longNoFrame = touchPointFrames == 0
+                             ? (now > 45000UL)
+                             : (touchLastFrameMs && (now - touchLastFrameMs) > 45000UL);
+  const bool stalled = loopWatchStallCount() > lastSeenStallCount || loopWatchMaxGapMs() >= 5000UL;
+  const bool cooling = httpTransportCoolingDown();
+  lastSeenStallCount = loopWatchStallCount();
+  if (!longNoFrame || (!stalled && !cooling)) return;
+
+  lastHealMs = now;
+  Serial.println("[touch][gt911] Reprobe after TLS/UI stall");
+  touchAddress = 0;
+  touchPressed = false;
+  touchWasPressed = false;
+  touchReadErrors = 0;
+  touchLastProbeMs = now;
+  touchScanBus();
+  if (touchProbe()) {
+    // Clear any stuck ready flag so the next poll can see fresh points.
+    touchWriteRegister(GT911_TOUCH_STATE, 0);
+  }
+}
+
 void displayLoop() {
   lv_timer_handler();
   // Some LVGL builds register the input timer successfully but never schedule
@@ -1205,6 +1235,7 @@ void displayLoop() {
     touchFallbackReads++;
     lv_indev_read_timer_cb(touchInputDevice->driver->read_timer);
   }
+  touchHealAfterStall();
   // Process the raw gesture only after LVGL has finished its input callback.
   // This avoids relying on object hit-testing and avoids changing the object
   // tree while LVGL is still reading the GT911 input device.

@@ -7,6 +7,9 @@
 #include <ArduinoJson.h>
 #include <ctype.h>
 
+// Uses httpTransportCoolingDown() from HttpJson to avoid stacking Shelly cloud
+// TLS on top of a wedged Cursor/Claude socket pool.
+
 String ShellyClient::urlEncode(const String &value) {
   String out;
   out.reserve(value.length() * 3);
@@ -64,6 +67,13 @@ bool ShellyClient::fetch(bool verifyTls) {
     latest.ok = false;
     latest.status = "disabled";
     latest.lastHttpCode = 0;
+    return false;
+  }
+  if (httpTransportCoolingDown()) {
+    // Keep last good AMS reading; do not open another TLS session during cool-down.
+    if (!latest.ok) latest.status = "cooldown";
+    latest.lastHttpCode = -102;
+    httpDiagRecord("shelly", -102, "transport cooldown");
     return false;
   }
   if (!config.authKey.length() || !config.server.length() || !config.deviceId.length()) {
@@ -170,11 +180,13 @@ bool ShellyClient::fetch(bool verifyTls) {
     Serial.printf("[shelly][ams] %s\n", latest.status.c_str());
     // Transport fails need a long cool-down; retrying every few seconds wedges WiFi.
     failBackoffMs = min(max(failBackoffMs * 2, (uint32_t)120000UL), (uint32_t)600000UL);
+    if (code < 0) httpTransportTrip("shelly");
     return false;
   }
 
   if (parsePayload(payload, code)) {
     failBackoffMs = 60000;
+    httpTransportClear();
     return true;
   }
   failBackoffMs = min(max(failBackoffMs * 2, (uint32_t)120000UL), (uint32_t)600000UL);

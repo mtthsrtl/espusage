@@ -393,7 +393,8 @@ body.page-wifi form,body.page-debug form,body.page-wifi .save-bar,body.page-debu
 <h3>Gerät &amp; Abfrage</h3>
 <label>Hostname (mDNS)</label>
 <input name=host value=espusage>
-<div class=row><div><label>Helligkeit %</label><input name=bright type=number min=1 max=100 value=85></div><div><label>Refresh alle … Minuten</label><input name=refresh type=number min=1 max=1440 value=5></div></div>
+<div class=row><div><label>Helligkeit %</label><input name=bright type=number min=1 max=100 value=85></div><div><label>Refresh alle … Minuten</label><input name=refresh type=number min=3 max=1440 value=5></div></div>
+<p class=hint>Minimum 3 Minuten — kürzer keilt HTTPS/Touch auf dem ESP32.</p>
 <h3>Status-Schwellen (Verbrauch)</h3>
 <p class=hint>Wichtig: Critical und Warning beziehen sich auf den <strong>Verbrauch in %</strong>, nicht auf den Pace. Critical schlägt Warning, Warning schlägt Overpace. Sinnvolle Defaults: 70 / 90.</p>
 <div class=row><div><label>Overpace-Farbe</label><input name=overpace_color type=color value="#DDF542"></div><div><label>Warning-Farbe</label><input name=warning_color type=color value="#F0A020"></div></div>
@@ -1054,7 +1055,7 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
    cfg->displayOffFromMinutes=offFrom; cfg->displayOffUntilMinutes=offUntil;
    cfg->automaticRebootEnabled=server.hasArg("automatic_reboot_enabled");
    cfg->automaticRebootHours=constrain(server.arg("automatic_reboot_hours").toInt(),1,168);
-   cfg->brightness=constrain(server.arg("bright").toInt(),1,100); cfg->refreshMinutes=constrain(server.arg("refresh").toInt(),1,1440);
+   cfg->brightness=constrain(server.arg("bright").toInt(),1,100); cfg->refreshMinutes=constrain(server.arg("refresh").toInt(),3,1440);
    cfg->warningPercent=constrain(server.arg("warning").toInt(),1,98); cfg->criticalPercent=constrain(server.arg("critical").toInt(),cfg->warningPercent+1,100);
    parseHtmlColor(server.arg("overpace_color"),cfg->overpaceColor); parseHtmlColor(server.arg("warning_color"),cfg->warningColor);
    parseHtmlColor(server.arg("background_color"),cfg->backgroundColor);

@@ -28,7 +28,7 @@ bool loadConfig(AppConfig &c) {
   c.claude.accountId = prefs.getString("claude_acct", "");
   c.claudePlan = prefs.getString("claude_plan", "");
   c.brightness = prefs.getUChar("bright", 85);
-  c.refreshMinutes = prefs.getUShort("refresh", 5);
+  c.refreshMinutes = constrain(prefs.getUShort("refresh", 5), (uint16_t)3, (uint16_t)1440);
   c.warningPercent = prefs.getUChar("warn_pct", 70);
   c.criticalPercent = prefs.getUChar("crit_pct", 90);
   c.overpaceColor = prefs.getUInt("over_color", 0xDDF542) & 0xFFFFFF;
@@ -124,7 +124,8 @@ bool saveConfig(const AppConfig &c) {
   prefs.putString("claude_tok", c.claude.token); prefs.putString("claude_sess", c.claude.session);
   prefs.putString("claude_acct", c.claude.accountId);
   prefs.putString("claude_plan", c.claudePlan);
-  prefs.putUChar("bright", c.brightness); prefs.putUShort("refresh", c.refreshMinutes);
+  prefs.putUChar("bright", c.brightness);
+  prefs.putUShort("refresh", constrain(c.refreshMinutes, (uint16_t)3, (uint16_t)1440));
   prefs.putUChar("warn_pct", c.warningPercent); prefs.putUChar("crit_pct", c.criticalPercent);
   prefs.putUInt("over_color", c.overpaceColor & 0xFFFFFF); prefs.putUInt("warn_color", c.warningColor & 0xFFFFFF);
   prefs.putUInt("bg_color", c.backgroundColor & 0xFFFFFF);

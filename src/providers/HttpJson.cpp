@@ -4,6 +4,33 @@
 #include <WiFiClientSecure.h>
 #include <string.h>
 
+static constexpr uint32_t HTTP_TRANSPORT_COOLDOWN_MS = 180000UL;
+static uint32_t httpTransportCooldownUntilMs = 0;
+
+bool httpTransportCoolingDown() {
+  if (!httpTransportCooldownUntilMs) return false;
+  if ((int32_t)(millis() - httpTransportCooldownUntilMs) >= 0) {
+    httpTransportCooldownUntilMs = 0;
+    return false;
+  }
+  return true;
+}
+
+uint32_t httpTransportCooldownRemainingMs() {
+  if (!httpTransportCoolingDown()) return 0;
+  return httpTransportCooldownUntilMs - millis();
+}
+
+void httpTransportTrip(const char *reason) {
+  httpTransportCooldownUntilMs = millis() + HTTP_TRANSPORT_COOLDOWN_MS;
+  Serial.printf("[http] Transport cool-down 3m (%s)\n", reason ? reason : "trip");
+}
+
+void httpTransportClear() {
+  if (httpTransportCooldownUntilMs) Serial.println("[http] Transport cool-down cleared");
+  httpTransportCooldownUntilMs = 0;
+}
+
 static const char *requestLabel(const String &url) {
   if (url.indexOf("chatgpt.com") >= 0) return "codex";
   if (url.indexOf("claude.ai") >= 0 || url.indexOf("api.anthropic.com") >= 0 || url.indexOf("platform.claude.com") >= 0)
@@ -17,6 +44,11 @@ static bool isTransportError(int code) {
          code == HTTPC_ERROR_NOT_CONNECTED || code == HTTPC_ERROR_READ_TIMEOUT ||
          code == HTTPC_ERROR_SEND_PAYLOAD_FAILED || code == HTTPC_ERROR_SEND_HEADER_FAILED ||
          code == HTTPC_ERROR_TOO_LESS_RAM;
+}
+
+static bool isHardTransportFail(int code) {
+  return code == HTTPC_ERROR_CONNECTION_REFUSED || code == HTTPC_ERROR_CONNECTION_LOST ||
+         code == HTTPC_ERROR_NOT_CONNECTED || code == HTTPC_ERROR_TOO_LESS_RAM;
 }
 
 static HttpDiagEntry httpDiagSlots[4];
@@ -76,6 +108,11 @@ static bool request(const String &method, const String &url, const ProviderConfi
   (void)verifyTls;
   if (!url.startsWith("https://")) { error = "HTTPS required"; return false; }
   const char *label = requestLabel(url);
+  if (httpTransportCoolingDown()) {
+    error = "transport cooldown";
+    httpDiagRecord(label, -102, error);
+    return false;
+  }
   // Prefer one quick fail on hard refuse; second try only for lost/timeout.
   // Long retries previously starved the board into UI freezes / WDT soft stalls.
   const uint8_t maxAttempts = 2;
@@ -95,10 +132,9 @@ static bool request(const String &method, const String &url, const ProviderConfi
     // custom CA in a future release; never downgrade a public request to HTTP.
     secureClient->setInsecure();
     const bool claudeHost = strcmp(label, "claude") == 0;
-    // Claude OAuth is slower; keep Cursor/Codex fail-fast to avoid panel stalls.
-    // Keep TLS short — long hangs freeze the panel and starve usage updates.
-    secureClient->setHandshakeTimeout(claudeHost ? 10 : 8);
-    secureClient->setTimeout(claudeHost ? 10 : 8);
+    // Fail-fast TLS: short hangs keep touch/UI alive on weak UniFi links.
+    secureClient->setHandshakeTimeout(claudeHost ? 8 : 5);
+    secureClient->setTimeout(claudeHost ? 8 : 5);
     HTTPClient http;
     if (!http.begin(*secureClient, url)) {
       error = "connection setup failed";
@@ -106,8 +142,8 @@ static bool request(const String &method, const String &url, const ProviderConfi
       delete secureClient;
       return false;
     }
-    http.setConnectTimeout(claudeHost ? 5000 : 4000);
-    http.setTimeout(claudeHost ? 10000 : 8000);
+    http.setConnectTimeout(claudeHost ? 4000 : 3000);
+    http.setTimeout(claudeHost ? 8000 : 5000);
     http.setReuse(false);
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
     const bool claudeOauth = url.indexOf("api.anthropic.com/api/oauth/") >= 0;
@@ -144,9 +180,10 @@ static bool request(const String &method, const String &url, const ProviderConfi
                     label, code, detail.c_str(), attempt, maxAttempts, (unsigned)ESP.getFreeHeap());
       http.end();
       secureClient->stop();
-      // Connection refused rarely recovers on the next millisecond — skip 2nd attempt.
-      const bool hardRefuse = (code == HTTPC_ERROR_CONNECTION_REFUSED);
-      if (attempt < maxAttempts && isTransportError(code) && !hardRefuse) {
+      // Hard refuse / lost rarely recovers next ms — skip 2nd attempt and cool down globally.
+      const bool hardFail = isHardTransportFail(code);
+      if (hardFail) httpTransportTrip(label);
+      if (attempt < maxAttempts && isTransportError(code) && !hardFail) {
         delay(150u * attempt);
         breathe();
         continue;
@@ -194,6 +231,7 @@ static bool request(const String &method, const String &url, const ProviderConfi
     }
     payload = "";
     if (attempt > 1) Serial.printf("[http][%s] Retry succeeded\n", label);
+    httpTransportClear();
     httpDiagRecord(label, code, "ok");
     delete secureClient;
     breathe();

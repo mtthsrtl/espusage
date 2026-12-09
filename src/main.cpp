@@ -16,6 +16,7 @@
 #include "providers/BambuProvider.h"
 #include "providers/ShellyProvider.h"
 #include "providers/ShellyPowerProvider.h"
+#include "providers/HttpJson.h"
 #include "LoopWatch.h"
 
 // HTTPS + ArduinoJson need more than the default 8 KB loop stack; overflows
@@ -28,8 +29,24 @@ static AppConfig config; static CodexProvider codex; static CursorProvider curso
 static UsageSnapshot cs,us,ls; static uint32_t lastPrintUiMs=0; static bool usageRefreshRequested=false;
 static bool cursorFetchInclude30m = true;
 static uint32_t lastCursorFetchMs = 0, lastCodexFetchMs = 0, lastClaudeFetchMs = 0;
-static uint32_t cursorFailBackoffUntilMs = 0;
+static uint32_t cursorFailBackoffUntilMs = 0, codexFailBackoffUntilMs = 0, claudeFailBackoffUntilMs = 0;
 static uint8_t usageFetchRoundRobin = 0;
+static constexpr uint16_t kMinRefreshMinutes = 3;
+static constexpr uint32_t kProviderFailBackoffMs = 180000UL;
+
+static bool isTransportFailStatus(const String &status) {
+  return status.indexOf("transport") >= 0 || status.indexOf("refused") >= 0 ||
+         status.indexOf("cooldown") >= 0;
+}
+
+static void noteProviderTransportResult(const String &status, uint32_t &backoffUntilMs) {
+  if (isTransportFailStatus(status)) {
+    backoffUntilMs = millis() + kProviderFailBackoffMs;
+    if (!httpTransportCoolingDown()) httpTransportTrip("usage");
+  } else if (status.indexOf("online") >= 0 || status.indexOf("ok") >= 0) {
+    backoffUntilMs = 0;
+  }
+}
 static uint8_t forcedUsageMask = 0; // bit0 cursor, bit1 codex, bit2 claude
 static bool servicesReady = false;
 static esp_reset_reason_t bootResetReason = ESP_RST_UNKNOWN;
@@ -479,12 +496,18 @@ void loop(){
     usageRefreshRequested = false;
   }
   if (WiFi.status() == WL_CONNECTED) {
-    const uint32_t interval = (uint32_t)config.refreshMinutes * 60000UL;
-    const bool cursorBackoffDone = !cursorFailBackoffUntilMs || (int32_t)(millis() - cursorFailBackoffUntilMs) >= 0;
-    const bool dueCursor = cursorBackoffDone &&
+    const uint16_t refreshMin = config.refreshMinutes < kMinRefreshMinutes ? kMinRefreshMinutes : config.refreshMinutes;
+    const uint32_t interval = (uint32_t)refreshMin * 60000UL;
+    const bool tlsReady = !httpTransportCoolingDown();
+    auto backoffDone = [](uint32_t untilMs) {
+      return !untilMs || (int32_t)(millis() - untilMs) >= 0;
+    };
+    const bool dueCursor = tlsReady && backoffDone(cursorFailBackoffUntilMs) &&
                            ((forcedUsageMask & 0x1) || !lastCursorFetchMs || millis() - lastCursorFetchMs > interval);
-    const bool dueCodex = (forcedUsageMask & 0x2) || !lastCodexFetchMs || millis() - lastCodexFetchMs > interval;
-    const bool dueClaude = (forcedUsageMask & 0x4) || !lastClaudeFetchMs || millis() - lastClaudeFetchMs > interval;
+    const bool dueCodex = tlsReady && backoffDone(codexFailBackoffUntilMs) &&
+                          ((forcedUsageMask & 0x2) || !lastCodexFetchMs || millis() - lastCodexFetchMs > interval);
+    const bool dueClaude = tlsReady && backoffDone(claudeFailBackoffUntilMs) &&
+                           ((forcedUsageMask & 0x4) || !lastClaudeFetchMs || millis() - lastClaudeFetchMs > interval);
     if (dueCursor || dueCodex || dueClaude) {
       auto afterProvider = [&]() {
         paintUsageFromCache();
@@ -503,17 +526,13 @@ void loop(){
             freshCursor.receivedAtMs = millis();
             if (!want30m && us.ok && us.recent30m.available) freshCursor.recent30m = us.recent30m;
             us = freshCursor;
-          } else if (us.ok) us.status = "stale: " + freshCursor.status;
-          else us = freshCursor;
+          } else if (us.ok) {
+            us.status = "stale: " + freshCursor.status;
+            Serial.printf("[usage][cursor] Keeping last valid snapshot after %s\n", freshCursor.status.c_str());
+          } else us = freshCursor;
           Serial.printf("[usage][cursor] %s (30m=%s)\n", us.status.c_str(), want30m ? "fetch" : "reuse");
           lastCursorFetchMs = millis();
-          // After transport refuse, skip Cursor for 3 minutes so TLS stalls don't freeze UI/touch.
-          if (!freshCursor.ok && (freshCursor.status.indexOf("transport") >= 0 || freshCursor.status.indexOf("refused") >= 0)) {
-            cursorFailBackoffUntilMs = millis() + 180000UL;
-            Serial.println("[usage][cursor] Backing off 3m after transport failure");
-          } else {
-            cursorFailBackoffUntilMs = 0;
-          }
+          noteProviderTransportResult(freshCursor.status, cursorFailBackoffUntilMs);
           forcedUsageMask &= ~0x1;
           usageFetchRoundRobin = 1;
           afterProvider();
@@ -535,6 +554,7 @@ void loop(){
           } else cs = freshCodex;
           Serial.printf("[usage][codex] %s\n", cs.status.c_str());
           lastCodexFetchMs = millis();
+          noteProviderTransportResult(freshCodex.status, codexFailBackoffUntilMs);
           forcedUsageMask &= ~0x2;
           usageFetchRoundRobin = 2;
           afterProvider();
@@ -568,6 +588,7 @@ void loop(){
           } else ls = freshClaude;
           Serial.printf("[usage][claude] %s\n", ls.status.c_str());
           lastClaudeFetchMs = millis();
+          noteProviderTransportResult(freshClaude.status, claudeFailBackoffUntilMs);
           forcedUsageMask &= ~0x4;
           usageFetchRoundRobin = 0;
           afterProvider();
@@ -584,9 +605,8 @@ void loop(){
     loopWatchTick("bambu");
     bambu.loop();
     bambu.loop();
-    // Marginal WiFi + Shelly cloud TLS is what turns "works a few minutes" into
-    // connection refused / task_wdt. Skip AMS until the radio recovers.
-    if (WiFi.RSSI() == 0 || WiFi.RSSI() >= -78) {
+    // Skip Shelly cloud TLS while WiFi is marginal or a global transport cool-down is active.
+    if (!httpTransportCoolingDown() && (WiFi.RSSI() == 0 || WiFi.RSSI() >= -78)) {
       loopWatchTick("shelly");
       shelly.loop(config.verifyTls);
     }

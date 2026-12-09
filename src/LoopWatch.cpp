@@ -67,3 +67,6 @@ void loopWatchFill(JsonObject out) {
   out["loop_phase_age_ms"] = phaseSinceMs ? (now - phaseSinceMs) : 0;
   out["wdt"] = wdtEnabled;
 }
+
+uint32_t loopWatchMaxGapMs() { return maxGapMs; }
+uint32_t loopWatchStallCount() { return stallCount; }
