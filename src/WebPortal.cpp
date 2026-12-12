@@ -11,8 +11,11 @@
 #include <WiFi.h>
 #include <ArduinoJson.h>
 #include <esp_system.h>
+#include <esp_task_wdt.h>
 
 static WebServer server(80);
+static volatile bool otaBusy = false;
+static size_t otaBytes = 0;
 static AppConfig *cfg;
 static bool isSetupMode;
 static UsageRefreshHandler requestUsageRefresh;
@@ -351,7 +354,7 @@ body.page-wifi form,body.page-debug form,body.page-wifi .save-bar,body.page-debu
 </section>
 
 <section class="panel panel-general"><h2>Firmware-Update</h2>
-<p class=lead>Aktuelle Version: <strong id=buildVersionOta>—</strong>. USB-Flash (COM) ist zuverlässiger als OTA bei großen Images.</p>
+<p class=lead>Aktuelle Version: <strong id=buildVersionOta>—</strong>. OTA pausiert Usage/MQTT während des Uploads.</p>
 </section>
 
 <section class="panel panel-display"><span class=chip>Look</span><h2>Hintergrund</h2>
@@ -416,11 +419,10 @@ body.page-wifi form,body.page-debug form,body.page-wifi .save-bar,body.page-debu
 <pre class=diag id=touchDetail>Warte auf Diagnose…</pre>
 </section>
 <section class="panel panel-general"><h2>OTA-Datei</h2>
-<p class=hint>Optional per Browser. Bei Problemen lieber USB über COM8 flashen.</p>
-<form method=post action=/api/ota enctype=multipart/form-data>
-<input type=file name=firmware accept=.bin>
-<button>OTA installieren</button>
-</form>
+<p class=hint>Raw binary upload (kein Multipart). Bei Problemen USB über COM8.</p>
+<input type=file id=otaFile accept=.bin>
+<button type=button id=otaBtn>OTA installieren</button>
+<pre class=diag id=otaMsg></pre>
 </section>
 </div>
 </div>
@@ -432,6 +434,8 @@ q('#networks')&&(q('#networks').onchange=()=>{if(q('#networks').value)q('#manual
 async function scan(){msg('Scanne…');q('#networks').innerHTML='<option value="">Scanne…</option>';try{let r=await fetch('/api/wifi/scan'),a=await r.json();q('#networks').innerHTML='<option value="">Netz wählen</option>';a.forEach(n=>{let o=document.createElement('option');o.value=n.ssid;o.textContent=`${n.secure?'🔒 ':' '}${n.ssid} (${n.rssi} dBm)`;q('#networks').append(o)});msg(a.length?`${a.length} Netz(e) gefunden`:'Keine Netze – SSID manuell eintragen.')}catch(e){msg('Scan fehlgeschlagen.')}}
 async function saveWifi(){let ssid=q('#manual').value.trim(),password=q('#wifi_pw').value;if(!ssid){msg('Bitte SSID wählen oder eintragen.');return}msg('Speichere…');let b=new URLSearchParams({ssid,password});let r=await fetch('/api/wifi',{method:'POST',body:b});msg(await r.text())}
 async function resetWifi(){if(!confirm('Gespeicherte WLAN-Daten löschen und Setup-Modus starten?'))return;msg('Lösche…');let r=await fetch('/api/wifi',{method:'DELETE'});msg(await r.text())}
+async function doOta(){const f=q('#otaFile')&&q('#otaFile').files[0];const out=q('#otaMsg');if(!f){if(out)out.textContent='Bitte .bin wählen';return}if(out)out.textContent=`Lade ${f.name} (${f.size} Bytes) als octet-stream…`;try{const r=await fetch('/api/ota',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f});const t=await r.text();if(out)out.textContent=r.ok?'OK – Panel startet neu…':(`Fehler ${r.status}: `+t.slice(0,200))}catch(e){if(out)out.textContent='Upload fehlgeschlagen: '+e}}
+q('#otaBtn')&&(q('#otaBtn').onclick=doOta);
 const fmt=n=>{n=Number(n||0);return n>=1e9?(n/1e9).toFixed(2)+'B':n>=1e6?(n/1e6).toFixed(2)+'M':n>=1e3?(n/1e3).toFixed(1)+'K':String(n)};
 function usageValue(w){if(w.monetary){let c=w.currency||'$',u=Number(w.used_amount||0),l=Number(w.limit_amount);return l>=0?`${c}${u.toFixed(2)} / ${c}${l.toFixed(2)}`:`${c}${u.toFixed(2)}`}return w.used_percent<0?'--':w.used_percent.toFixed(1)+'%'}
 function chart(id,buckets,field){let root=q(id);if(!root)return;let max=Math.max(0,...buckets.map(b=>b.valid?Number(b[field]||0):0));root.replaceChildren();buckets.forEach(b=>{let bar=document.createElement('span'),v=Number(b[field]||0);bar.style.height=(b.valid&&max?Math.max(2,Math.round(34*v/max)):2)+'px';bar.style.opacity=b.valid?'1':'.25';bar.title=b.valid?String(v):'Kein Sample';root.append(bar)})}
@@ -537,6 +541,80 @@ static void restartAfterResponse(const String &message) {
   delay(500);
   ESP.restart();
 }
+
+static void otaBegin(const char *label) {
+  otaBusy = true;
+  otaBytes = 0;
+  WiFi.setSleep(false);
+  server.client().setTimeout(120);
+  Serial.printf("[ota] begin %s (raw/chunked)\n", label ? label : "firmware");
+  if (Update.isRunning()) Update.abort();
+  if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) {
+    Serial.printf("[ota] Update.begin failed: %s\n", Update.errorString());
+  }
+}
+
+static void otaWrite(const uint8_t *data, size_t len) {
+  if (!len) return;
+  if (Update.write(const_cast<uint8_t *>(data), len) != len) {
+    Serial.printf("[ota] write failed at %u: %s\n", (unsigned)otaBytes, Update.errorString());
+    return;
+  }
+  otaBytes += len;
+  if ((otaBytes & 0x1FFFFUL) == 0) Serial.printf("[ota] %u KB\n", (unsigned)(otaBytes / 1024UL));
+  yield();
+  esp_task_wdt_reset();
+}
+
+static void otaEnd(bool okHint) {
+  bool ok = Update.end(true);
+  Serial.printf("[ota] end ok=%d hint=%d written=%u\n", ok, okHint, (unsigned)otaBytes);
+  if (!ok) Serial.printf("[ota] error: %s\n", Update.errorString());
+  otaBusy = false;
+}
+
+static void otaAbort() {
+  Serial.printf("[ota] aborted after %u bytes\n", (unsigned)otaBytes);
+  Update.abort();
+  otaBusy = false;
+}
+
+// Prefer application/octet-stream (HTTPRaw chunked reads). Multipart remains
+// supported but is byte-scanned by WebServer and too slow for ~1.5 MB images.
+class OtaRequestHandler : public RequestHandler {
+public:
+  bool canHandle(HTTPMethod method, String uri) override {
+    return method == HTTP_POST && uri == "/api/ota";
+  }
+  bool canUpload(String uri) override { return uri == "/api/ota"; }
+  bool canRaw(String uri) override { return uri == "/api/ota"; }
+  bool handle(WebServer &srv, HTTPMethod method, String uri) override {
+    (void)method;
+    (void)uri;
+    bool ok = !Update.hasError() && otaBytes > 100000UL;
+    otaBusy = false;
+    srv.send_P(ok ? 200 : 500, "text/html", ok ? OTA_SUCCESS_PAGE : OTA_FAILURE_PAGE);
+    delay(750);
+    if (ok) ESP.restart();
+    return true;
+  }
+  void upload(WebServer &srv, String uri, HTTPUpload &u) override {
+    (void)srv;
+    (void)uri;
+    if (u.status == UPLOAD_FILE_START) otaBegin(u.filename.c_str());
+    else if (u.status == UPLOAD_FILE_WRITE) otaWrite(u.buf, u.currentSize);
+    else if (u.status == UPLOAD_FILE_END) otaEnd(true);
+    else if (u.status == UPLOAD_FILE_ABORTED) otaAbort();
+  }
+  void raw(WebServer &srv, String uri, HTTPRaw &r) override {
+    (void)srv;
+    (void)uri;
+    if (r.status == RAW_START) otaBegin("octet-stream");
+    else if (r.status == RAW_WRITE) otaWrite(r.buf, r.currentSize);
+    else if (r.status == RAW_END) otaEnd(true);
+    else if (r.status == RAW_ABORTED) otaAbort();
+  }
+};
 
 void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, ViewChangeHandler viewHandler, BambuSessionHandler sessionHandler, ShellySessionHandler shellyHandler, ShellyRefreshHandler shellyRefresh){
  cfg=&c; isSetupMode=setupMode; requestUsageRefresh=refreshHandler; requestViewChange=viewHandler; applyBambuSession=sessionHandler; applyShellySession=shellyHandler; requestShellyRefresh=shellyRefresh;
@@ -1074,28 +1152,12 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
    if(!saveConfig(*cfg)){server.send(500,"text/plain","Could not save settings.");return;}
    server.send_P(200,"text/html",CONFIG_SUCCESS_PAGE); delay(750); ESP.restart();
  });
- server.on("/api/ota",HTTP_POST,[]{
-   bool ok=!Update.hasError();
-   server.send_P(ok?200:500,"text/html",ok?OTA_SUCCESS_PAGE:OTA_FAILURE_PAGE);
-   delay(750);
-   if(ok)ESP.restart();
- },[]{
-   HTTPUpload &u=server.upload();
-   if(u.status==UPLOAD_FILE_START){
-     Serial.printf("[ota] begin %s\n", u.filename.c_str());
-     Update.begin(UPDATE_SIZE_UNKNOWN,U_FLASH);
-   }else if(u.status==UPLOAD_FILE_WRITE){
-     Update.write(u.buf,u.currentSize);
-     loopWatchPump();
-   }else if(u.status==UPLOAD_FILE_END){
-     bool ok=Update.end(true);
-     Serial.printf("[ota] end ok=%d size=%u\n", ok, (unsigned)u.totalSize);
-   }
- });
+ server.addHandler(new OtaRequestHandler());
  server.onNotFound([](){if(isSetupMode){server.sendHeader("Location","http://192.168.4.1/",true);server.send(302,"text/plain","");}else server.send(404,"text/plain","Not found");});
  server.begin();
 }
 void webLoop(){server.handleClient();}
+bool webOtaBusy(){return otaBusy;}
 void webUpdateUsage(const UsageSnapshot &codex, const UsageSnapshot &cursor, const UsageSnapshot &claude) {
   latestCodex = codex;
   latestCursor = cursor;

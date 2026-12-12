@@ -534,7 +534,8 @@ void setup(){
   // task stack and panic-rebooted (reset_reason=panic) leaving NO DATA.
   loopWatchSetPump([]() {
     yield();
-    if (servicesReady) webLoop();
+    // Never re-enter the web server while an OTA multipart upload is active.
+    if (servicesReady && !webOtaBusy()) webLoop();
     yield();
   });
   loopWatchTick("setup");
@@ -572,6 +573,13 @@ void setup(){
   Serial.println("[boot] Web portal ready");
 }
 void loop(){
+  // During OTA, only drain the HTTP upload — HTTPS/MQTT/LVGL would stall WiFi RX.
+  if (webOtaBusy()) {
+    loopWatchTick("ota");
+    webLoop();
+    delay(1);
+    return;
+  }
   loopWatchTick("idle");
   maintainWifi();
   displayLoop(); webLoop(); updateDisplayPower(); updateAutomaticReboot();

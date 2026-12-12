@@ -10,6 +10,7 @@ using ShellySessionHandler = void (*)();
 using ShellyRefreshHandler = bool (*)();
 void webBegin(AppConfig &config, bool setupMode, UsageRefreshHandler refreshHandler, ViewChangeHandler viewHandler = nullptr, BambuSessionHandler sessionHandler = nullptr, ShellySessionHandler shellyHandler = nullptr, ShellyRefreshHandler shellyRefresh = nullptr);
 void webLoop();
+bool webOtaBusy();
 void webUpdateUsage(const UsageSnapshot &codex, const UsageSnapshot &cursor, const UsageSnapshot &claude);
 void webUpdatePrint(const BambuStatus &status);
 void webUpdateShelly(const ShellyStatus &status);
