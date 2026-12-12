@@ -727,6 +727,8 @@ static void otaAbortSession(const char *why) {
   otaPendingInit = false;
   otaExpected = 0;
   if (otaGateServices) otaGateServices(false);
+  // OTA arms with backlight off — restore it on any abort/timeout path.
+  displaySetBrightness(cfg && cfg->brightness ? cfg->brightness : 85);
 }
 
 static void otaArmSession(size_t imageSize) {
