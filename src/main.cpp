@@ -18,6 +18,7 @@
 #include "providers/ShellyPowerProvider.h"
 #include "providers/HttpJson.h"
 #include "LoopWatch.h"
+#include "UsageCache.h"
 
 // HTTPS + ArduinoJson need more than the default 8 KB loop stack; overflows
 // were rebooting the panel every refresh cycle (~2 minutes).
@@ -529,13 +530,15 @@ static HaDeviceMeta buildDeviceMeta() {
 
 void setup(){
   Serial.begin(115200);delay(300);Serial.println("\n[boot] ESP Usage starting");
-  loopWatchBegin(90);
+  // 180s covers a slow ~1.5 MB OTA on a weak AP without tripping the loop WDT.
+  loopWatchBegin(180);
   // Never call displayLoop/LVGL from the TLS pump — that nested on the same
   // task stack and panic-rebooted (reset_reason=panic) leaving NO DATA.
   loopWatchSetPump([]() {
     yield();
-    // Never re-enter the web server while an OTA multipart upload is active.
-    if (servicesReady && !webOtaBusy()) webLoop();
+    // Always service HTTP — OTA chunks arrive while TLS/MQTT may still be on-stack
+    // from the same loop iteration that accepted /api/ota/begin.
+    if (servicesReady) webLoop();
     yield();
   });
   loopWatchTick("setup");
@@ -559,6 +562,12 @@ void setup(){
   us.provider="Cursor"; us.status="loading";
   cs.provider="Codex"; cs.status=config.codex.enabled?"loading":"disabled";
   ls.provider="Claude"; ls.status=config.claude.enabled?"loading":"disabled";
+  if (usageCacheLoad(us, cs, ls)) {
+    if (!config.cursor.enabled) { us = UsageSnapshot(); us.provider = "Cursor"; us.status = "disabled"; }
+    if (!config.codex.enabled) { cs = UsageSnapshot(); cs.provider = "Codex"; cs.status = "disabled"; }
+    if (!config.claude.enabled) { ls = UsageSnapshot(); ls.provider = "Claude"; ls.status = "disabled"; }
+    Serial.println("[usage][cache] Showing last-good snapshots until live refresh");
+  }
   bool rotateSecondary=config.codex.enabled&&config.codex.token.length()>0&&config.claude.enabled&&config.claude.token.length()>0;
   displayUpdate(cs,us,ls,rotateSecondary,config.warningPercent,config.criticalPercent,config.refreshMinutes);
   bambu.configure(config.bambu);bambu.setActive(config.bambu.enabled);
@@ -569,6 +578,10 @@ void setup(){
   if(config.bambu.enabled) paintPrintFromCache();
   haMqttBegin(config);
   webBegin(config,!connected,requestUsageRefresh,handleViewChange,handleBambuSessionApplied,handleShellySessionApplied,handleShellyRefresh);
+  if (us.ok || cs.ok || ls.ok) {
+    webUpdateUsage(cs, us, ls);
+    haMqttPublish(us, cs, ls, buildDeviceMeta());
+  }
   servicesReady = true;
   Serial.println("[boot] Web portal ready");
 }
@@ -583,7 +596,9 @@ void loop(){
   loopWatchTick("idle");
   maintainWifi();
   displayLoop(); webLoop(); updateDisplayPower(); updateAutomaticReboot();
+  if (webOtaBusy()) return;
   haMqttLoop();
+  if (webOtaBusy()) return;
 
   // Stagger provider HTTPS: at most one provider per loop tick so the screen
   // cannot freeze for a full Cursor+Codex+Claude chain (previously 30–60s).
@@ -593,6 +608,7 @@ void loop(){
     forcedUsageMask = 0x7;
     usageRefreshRequested = false;
   }
+  if (webOtaBusy()) return;
   if (WiFi.status() == WL_CONNECTED) {
     const uint16_t refreshMin = config.refreshMinutes < kMinRefreshMinutes ? kMinRefreshMinutes : config.refreshMinutes;
     const uint32_t interval = (uint32_t)refreshMin * 60000UL;
@@ -627,6 +643,7 @@ void loop(){
             freshCursor.receivedAtMs = millis();
             if (!want30m && us.ok && us.recent30m.available) freshCursor.recent30m = us.recent30m;
             us = freshCursor;
+            usageCacheSaveProvider('c', us);
           } else if (us.ok) {
             keepLastSnapshot(us, freshCursor.status);
             Serial.printf("[usage][cursor] Keeping last valid snapshot after %s\n", freshCursor.status.c_str());
@@ -652,6 +669,7 @@ void loop(){
             updateCodexPace(freshCodex);
             applyCodexCreditsFallback(freshCodex);
             cs = freshCodex;
+            usageCacheSaveProvider('x', cs);
           } else if (cs.ok) {
             keepLastSnapshot(cs, freshCodex.status);
             Serial.printf("[usage][codex] Keeping last valid snapshot after %s\n", freshCodex.status.c_str());
@@ -689,6 +707,7 @@ void loop(){
             freshClaude.updated = "";
             updateClaudePace(freshClaude);
             ls = freshClaude;
+            usageCacheSaveProvider('l', ls);
           } else if (ls.ok) {
             keepLastSnapshot(ls, freshClaude.status);
             Serial.printf("[usage][claude] Keeping last valid snapshot after %s\n", freshClaude.status.c_str());
