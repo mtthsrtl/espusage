@@ -536,9 +536,10 @@ void setup(){
   // task stack and panic-rebooted (reset_reason=panic) leaving NO DATA.
   loopWatchSetPump([]() {
     yield();
-    // Always service HTTP — OTA chunks arrive while TLS/MQTT may still be on-stack
-    // from the same loop iteration that accepted /api/ota/begin.
-    if (servicesReady) webLoop();
+    // Only drain an *already armed* OTA session from the stall pump. Accepting
+    // /api/ota/begin while Bambu/usage TLS is on-stack prevented the HTTP response
+    // from flushing and looked like a begin hang.
+    if (servicesReady && webOtaBusy()) webLoop();
     yield();
   });
   loopWatchTick("setup");
@@ -577,7 +578,20 @@ void setup(){
   // stacked with WiFi/MQTT bring-up and left sockets in connection-refused.
   if(config.bambu.enabled) paintPrintFromCache();
   haMqttBegin(config);
-  webBegin(config,!connected,requestUsageRefresh,handleViewChange,handleBambuSessionApplied,handleShellySessionApplied,handleShellyRefresh);
+  webBegin(config,!connected,requestUsageRefresh,handleViewChange,handleBambuSessionApplied,handleShellySessionApplied,handleShellyRefresh,
+           [](bool busy) {
+             if (busy) {
+               Serial.println("[ota] gate: pause bambu/shelly/power");
+               bambu.setActive(false);
+               shelly.setActive(false);
+               power.setActive(false);
+             } else {
+               Serial.println("[ota] gate: restore services");
+               bambu.setActive(config.bambu.enabled);
+               shelly.setActive(config.shelly.enabled);
+               power.setActive(config.power.enabled);
+             }
+           });
   if (us.ok || cs.ok || ls.ok) {
     webUpdateUsage(cs, us, ls);
     haMqttPublish(us, cs, ls, buildDeviceMeta());

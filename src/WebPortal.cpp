@@ -12,6 +12,7 @@
 #include <ArduinoJson.h>
 #include <esp_system.h>
 #include <esp_task_wdt.h>
+#include <mbedtls/base64.h>
 
 // Subclass so OTA can stretch the *real* client timeout (client() returns a copy).
 class OtaWebServer : public WebServer {
@@ -23,21 +24,101 @@ public:
   }
 };
 static OtaWebServer server(80);
+static WiFiServer otaTcp(8032);
+static WiFiClient otaTcpClient;
+static bool otaTcpListening = false;
 static volatile bool otaBusy = false;
 static bool otaSessionActive = false;
+static bool otaPendingInit = false;
 static size_t otaBytes = 0;
+static size_t otaExpected = 0;
 static uint32_t otaSessionMs = 0;
 static constexpr size_t kOtaMinImageBytes = 100000UL;
-static constexpr size_t kOtaChunkCap = 48 * 1024;
+static constexpr size_t kOtaChunkCap = 16 * 1024;
 static uint8_t *otaChunkBuf = nullptr;
-static size_t otaChunkLen = 0;
+
+static void otaAbortSession(const char *why);
 
 static void otaFreeChunkBuf() {
   if (otaChunkBuf) {
     free(otaChunkBuf);
     otaChunkBuf = nullptr;
   }
-  otaChunkLen = 0;
+}
+
+static void otaEnsureTcpListen() {
+  if (otaTcpListening) return;
+  otaTcp.begin();
+  otaTcpListening = true;
+  Serial.println("[ota] tcp listen :8032");
+}
+
+static void otaCloseTcpClient() {
+  if (otaTcpClient) otaTcpClient.stop();
+}
+
+static bool otaWriteBytes(const uint8_t *data, size_t len) {
+  if (!len) return true;
+  if (!otaSessionActive || otaPendingInit || Update.hasError()) return false;
+  esp_task_wdt_reset();
+  size_t wrote = Update.write(const_cast<uint8_t *>(data), len);
+  esp_task_wdt_reset();
+  if (wrote != len) {
+    Serial.printf("[ota] write fail got=%u want=%u: %s\n", (unsigned)wrote, (unsigned)len, Update.errorString());
+    return false;
+  }
+  otaBytes += wrote;
+  otaSessionMs = millis();
+  return true;
+}
+
+static void otaPumpTcp() {
+  if (!otaSessionActive || otaPendingInit) return;
+  otaEnsureTcpListen();
+  if (!otaTcpClient || !otaTcpClient.connected()) {
+    WiFiClient incoming = otaTcp.accept();
+    if (incoming) {
+      otaCloseTcpClient();
+      otaTcpClient = incoming;
+      otaTcpClient.setNoDelay(true);
+      otaTcpClient.setTimeout(50);
+      otaBusy = true;
+      otaSessionMs = millis();
+      Serial.printf("[ota] tcp client heap=%u\n", (unsigned)ESP.getFreeHeap());
+    }
+  }
+  if (!otaTcpClient || !otaTcpClient.connected()) return;
+  if (!otaChunkBuf) {
+    otaChunkBuf = (uint8_t *)malloc(kOtaChunkCap);
+    if (!otaChunkBuf) {
+      otaAbortSession("oom");
+      return;
+    }
+  }
+  // Drain a few TCP windows per loop without starving handleClient.
+  for (int burst = 0; burst < 8; ++burst) {
+    int avail = otaTcpClient.available();
+    if (avail <= 0) break;
+    size_t want = (size_t)avail;
+    if (want > kOtaChunkCap) want = kOtaChunkCap;
+    if (otaExpected && otaBytes + want > otaExpected) want = otaExpected - otaBytes;
+    if (!want) break;
+    int got = otaTcpClient.read(otaChunkBuf, want);
+    if (got <= 0) break;
+    if (!otaWriteBytes(otaChunkBuf, (size_t)got)) {
+      otaAbortSession("tcp-write");
+      otaCloseTcpClient();
+      return;
+    }
+    if ((otaBytes & 0x7FFF) == 0) {
+      Serial.printf("[ota] tcp => %u/%u\n", (unsigned)otaBytes, (unsigned)otaExpected);
+    }
+    if (otaExpected && otaBytes >= otaExpected) {
+      Serial.printf("[ota] tcp complete %u\n", (unsigned)otaBytes);
+      otaCloseTcpClient();
+      break;
+    }
+  }
 }
 static AppConfig *cfg;
 static bool isSetupMode;
@@ -46,6 +127,7 @@ static ViewChangeHandler requestViewChange;
 static BambuSessionHandler applyBambuSession;
 static ShellySessionHandler applyShellySession;
 static ShellyRefreshHandler requestShellyRefresh;
+static OtaGateHandler otaGateServices;
 static ShellyStatus latestShelly;
 static bool hasShellySnapshot = false;
 static UsageSnapshot latestCodex;
@@ -442,7 +524,7 @@ body.page-wifi form,body.page-debug form,body.page-wifi .save-bar,body.page-debu
 <pre class=diag id=touchDetail>Warte auf Diagnose…</pre>
 </section>
 <section class="panel panel-general"><h2>OTA-Datei</h2>
-<p class=hint>Chunked OTA (28 KB Blöcke). Bei Problemen USB über COM8.</p>
+<p class=hint>Chunked OTA (8 KB HTTP-Blöcke). Bei Problemen USB über COM8.</p>
 <input type=file id=otaFile accept=.bin>
 <button type=button id=otaBtn>OTA installieren</button>
 <pre class=diag id=otaMsg></pre>
@@ -457,7 +539,7 @@ q('#networks')&&(q('#networks').onchange=()=>{if(q('#networks').value)q('#manual
 async function scan(){msg('Scanne…');q('#networks').innerHTML='<option value="">Scanne…</option>';try{let r=await fetch('/api/wifi/scan'),a=await r.json();q('#networks').innerHTML='<option value="">Netz wählen</option>';a.forEach(n=>{let o=document.createElement('option');o.value=n.ssid;o.textContent=`${n.secure?'🔒 ':' '}${n.ssid} (${n.rssi} dBm)`;q('#networks').append(o)});msg(a.length?`${a.length} Netz(e) gefunden`:'Keine Netze – SSID manuell eintragen.')}catch(e){msg('Scan fehlgeschlagen.')}}
 async function saveWifi(){let ssid=q('#manual').value.trim(),password=q('#wifi_pw').value;if(!ssid){msg('Bitte SSID wählen oder eintragen.');return}msg('Speichere…');let b=new URLSearchParams({ssid,password});let r=await fetch('/api/wifi',{method:'POST',body:b});msg(await r.text())}
 async function resetWifi(){if(!confirm('Gespeicherte WLAN-Daten löschen und Setup-Modus starten?'))return;msg('Lösche…');let r=await fetch('/api/wifi',{method:'DELETE'});msg(await r.text())}
-async function doOta(){const f=q('#otaFile')&&q('#otaFile').files[0];const out=q('#otaMsg');if(!f){if(out)out.textContent='Bitte .bin wählen';return}if(out)out.textContent=`Starte OTA ${f.name} (${f.size} Bytes)…`;try{let r=await fetch('/api/ota/begin?size='+f.size,{method:'POST'});if(!r.ok)throw new Error('begin '+r.status);const CS=28*1024;for(let off=0;off<f.size;off+=CS){const slice=f.slice(off,Math.min(off+CS,f.size));r=await fetch('/api/ota/chunk',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:slice});if(!r.ok)throw new Error('chunk @'+off+' '+r.status);if(out)out.textContent=`OTA ${Math.min(off+slice.size,f.size)} / ${f.size}`;}r=await fetch('/api/ota/finish',{method:'POST'});if(out)out.textContent=r.ok?'OK – Panel startet neu…':('Finish fehlgeschlagen '+r.status)}catch(e){if(out)out.textContent='Upload fehlgeschlagen: '+e;try{await fetch('/api/ota/abort',{method:'POST'})}catch(_){}}}
+async function doOta(){const f=q('#otaFile')&&q('#otaFile').files[0];const out=q('#otaMsg');if(!f){if(out)out.textContent='Bitte .bin wählen';return}if(out)out.textContent=`Starte OTA ${f.name} (${f.size} Bytes)…`;const toB64=async(blob)=>{const u=new Uint8Array(await blob.arrayBuffer());let s='';for(let i=0;i<u.length;i++)s+=String.fromCharCode(u[i]);return btoa(s)};try{let r=await fetch('/api/ota/begin?size='+f.size,{method:'POST'});if(!r.ok)throw new Error('begin '+r.status);const CS=2*1024;for(let off=0;off<f.size;off+=CS){const slice=f.slice(off,Math.min(off+CS,f.size));const b64=await toB64(slice);r=await fetch('/api/ota/chunk',{method:'POST',headers:{'Content-Type':'text/plain'},body:b64});if(!r.ok)throw new Error('chunk @'+off+' '+r.status);if(out)out.textContent=`OTA ${Math.min(off+slice.size,f.size)} / ${f.size}`;}r=await fetch('/api/ota/finish',{method:'POST'});if(out)out.textContent=r.ok?'OK – Panel startet neu…':('Finish fehlgeschlagen '+r.status)}catch(e){if(out)out.textContent='Upload fehlgeschlagen: '+e;try{await fetch('/api/ota/abort',{method:'POST'})}catch(_){}}}
 q('#otaBtn')&&(q('#otaBtn').onclick=doOta);
 const fmt=n=>{n=Number(n||0);return n>=1e9?(n/1e9).toFixed(2)+'B':n>=1e6?(n/1e6).toFixed(2)+'M':n>=1e3?(n/1e3).toFixed(1)+'K':String(n)};
 function usageValue(w){if(w.monetary){let c=w.currency||'$',u=Number(w.used_amount||0),l=Number(w.limit_amount);return l>=0?`${c}${u.toFixed(2)} / ${c}${l.toFixed(2)}`:`${c}${u.toFixed(2)}`}return w.used_percent<0?'--':w.used_percent.toFixed(1)+'%'}
@@ -568,87 +650,47 @@ static void restartAfterResponse(const String &message) {
 static void otaAbortSession(const char *why) {
   Serial.printf("[ota] abort (%s) after %u bytes\n", why ? why : "?", (unsigned)otaBytes);
   if (Update.isRunning()) Update.abort();
+  otaCloseTcpClient();
   otaFreeChunkBuf();
   otaBusy = false;
   otaSessionActive = false;
+  otaPendingInit = false;
+  otaExpected = 0;
+  if (otaGateServices) otaGateServices(false);
 }
 
-static bool otaStartSession(size_t imageSize) {
+static void otaArmSession(size_t imageSize) {
+  // Arm flags + TCP first and return HTTP immediately. Update.begin() runs on the
+  // next webLoop tick so the begin response is not stuck behind flash erase / TLS.
   WiFi.setSleep(false);
-  server.stretchTimeout();
-  displaySetBrightness(0); // reduce RGB DMA load while flash is erased/written
+  displaySetBrightness(0);
   if (Update.isRunning()) Update.abort();
+  otaCloseTcpClient();
   otaFreeChunkBuf();
   otaBytes = 0;
+  otaExpected = imageSize;
   otaBusy = true;
   otaSessionActive = true;
+  otaPendingInit = true;
   otaSessionMs = millis();
-  // UPDATE_SIZE_UNKNOWN: sized begin() was stalling the first Update.write() on this panel.
-  (void)imageSize;
+  if (otaGateServices) otaGateServices(true);
+  otaEnsureTcpListen();
+  Serial.printf("[ota] session armed size=%u tcp=8032\n", (unsigned)imageSize);
+}
+
+static void otaInitIfNeeded() {
+  if (!otaPendingInit || !otaSessionActive) return;
+  otaPendingInit = false;
   const bool ok = Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH);
-  Serial.printf("[ota] session begin announced=%u ok=%d\n", (unsigned)imageSize, ok);
+  Serial.printf("[ota] Update.begin ok=%d\n", ok);
   if (!ok) {
     Serial.printf("[ota] Update.begin failed: %s\n", Update.errorString());
     otaAbortSession("begin-failed");
   }
-  return ok;
 }
 
-static bool otaFlushChunkBuf() {
-  if (!otaChunkLen) return true;
-  if (!otaSessionActive || Update.hasError()) return false;
-  Serial.printf("[ota] flash %u @%u heap=%u\n", (unsigned)otaChunkLen, (unsigned)otaBytes, (unsigned)ESP.getFreeHeap());
-  esp_task_wdt_reset();
-  size_t wrote = Update.write(otaChunkBuf, otaChunkLen);
-  esp_task_wdt_reset();
-  if (wrote != otaChunkLen) {
-    Serial.printf("[ota] write failed at %u got=%u: %s\n", (unsigned)otaBytes, (unsigned)wrote, Update.errorString());
-    otaChunkLen = 0;
-    return false;
-  }
-  otaBytes += otaChunkLen;
-  Serial.printf("[ota] flashed => %u\n", (unsigned)otaBytes);
-  otaChunkLen = 0;
-  yield();
-  return true;
-}
-
-static void otaChunkRawHandler() {
-  // Buffer the whole HTTP body first, then flash. Interleaving Update.write with
-  // WiFiClient::readBytes dropped RX and hung after ~2 TCP windows on this S3+RGB panel.
-  HTTPRaw &r = server.raw();
-  if (r.status == RAW_START) {
-    Serial.printf("[ota] chunk start session=%d\n", otaSessionActive ? 1 : 0);
-    if (!otaSessionActive) return;
-    server.stretchTimeout();
-    otaBusy = true;
-    otaSessionMs = millis();
-    otaChunkLen = 0;
-    if (!otaChunkBuf) {
-      otaChunkBuf = (uint8_t *)malloc(kOtaChunkCap);
-      if (!otaChunkBuf) Serial.println("[ota] chunk buf alloc failed");
-    }
-  } else if (r.status == RAW_WRITE) {
-    if (!otaChunkBuf || !r.currentSize) return;
-    if (otaChunkLen + r.currentSize > kOtaChunkCap) {
-      Serial.println("[ota] chunk overflow");
-      otaAbortSession("overflow");
-      return;
-    }
-    memcpy(otaChunkBuf + otaChunkLen, r.buf, r.currentSize);
-    otaChunkLen += r.currentSize;
-    otaSessionMs = millis();
-    esp_task_wdt_reset();
-  } else if (r.status == RAW_END) {
-    if (!otaFlushChunkBuf()) otaAbortSession("flash");
-    else Serial.printf("[ota] chunk end total_written=%u\n", (unsigned)otaBytes);
-  } else if (r.status == RAW_ABORTED) {
-    otaAbortSession("chunk-aborted");
-  }
-}
-
-void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, ViewChangeHandler viewHandler, BambuSessionHandler sessionHandler, ShellySessionHandler shellyHandler, ShellyRefreshHandler shellyRefresh){
- cfg=&c; isSetupMode=setupMode; requestUsageRefresh=refreshHandler; requestViewChange=viewHandler; applyBambuSession=sessionHandler; applyShellySession=shellyHandler; requestShellyRefresh=shellyRefresh;
+void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, ViewChangeHandler viewHandler, BambuSessionHandler sessionHandler, ShellySessionHandler shellyHandler, ShellyRefreshHandler shellyRefresh, OtaGateHandler otaGate){
+ cfg=&c; isSetupMode=setupMode; requestUsageRefresh=refreshHandler; requestViewChange=viewHandler; applyBambuSession=sessionHandler; applyShellySession=shellyHandler; requestShellyRefresh=shellyRefresh; otaGateServices=otaGate;
  server.on("/",HTTP_GET,[]{server.send_P(200,"text/html",PAGE);});
  server.on("/display",HTTP_GET,[]{server.send_P(200,"text/html",PAGE);});
  server.on("/shelly",HTTP_GET,[]{server.send_P(200,"text/html",PAGE);});
@@ -1185,20 +1227,56 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
  });
  server.on("/api/ota/begin", HTTP_POST, []() {
    size_t imageSize = server.hasArg("size") ? (size_t)server.arg("size").toInt() : 0;
-   bool ok = otaStartSession(imageSize);
-   server.send(ok ? 200 : 500, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
+   otaArmSession(imageSize);
+   server.send(200, "application/json", "{\"ok\":true,\"tcp\":8032}");
  });
- // ufn enables canRaw() so application/octet-stream is read in 1436-byte blocks.
+ // Browser fallback: text/plain base64 (WebServer plain arg). Preferred path is TCP :8032.
  server.on("/api/ota/chunk", HTTP_POST, []() {
-   const bool ok = otaSessionActive && !Update.hasError();
-   server.send(ok ? 200 : 500, "application/json", ok ? "{\"ok\":true}" : "{\"ok\":false}");
- }, otaChunkRawHandler);
+   if (!otaSessionActive || Update.hasError()) {
+     server.send(500, "application/json", "{\"ok\":false,\"error\":\"no-session\"}");
+     return;
+   }
+   const String &b64 = server.arg("plain");
+   if (!b64.length()) {
+     server.send(400, "application/json", "{\"ok\":false,\"error\":\"empty\"}");
+     return;
+   }
+   size_t outLen = 0;
+   mbedtls_base64_decode(nullptr, 0, &outLen, (const unsigned char *)b64.c_str(), b64.length());
+   if (!outLen || outLen > kOtaChunkCap) {
+     server.send(400, "application/json", "{\"ok\":false,\"error\":\"size\"}");
+     return;
+   }
+   if (!otaChunkBuf) otaChunkBuf = (uint8_t *)malloc(kOtaChunkCap);
+   if (!otaChunkBuf) {
+     server.send(500, "application/json", "{\"ok\":false,\"error\":\"oom\"}");
+     return;
+   }
+   size_t decoded = 0;
+   if (mbedtls_base64_decode(otaChunkBuf, kOtaChunkCap, &decoded,
+                             (const unsigned char *)b64.c_str(), b64.length()) != 0 || !decoded) {
+     server.send(400, "application/json", "{\"ok\":false,\"error\":\"b64\"}");
+     return;
+   }
+   otaBusy = true;
+   Serial.printf("[ota] b64-chunk %u @%u\n", (unsigned)decoded, (unsigned)otaBytes);
+   if (!otaWriteBytes(otaChunkBuf, decoded)) {
+     otaAbortSession("write");
+     server.send(500, "application/json", "{\"ok\":false,\"error\":\"write\"}");
+     return;
+   }
+   Serial.printf("[ota] ok => %u\n", (unsigned)otaBytes);
+   server.send(200, "application/json", "{\"ok\":true}");
+ });
  server.on("/api/ota/finish", HTTP_POST, []() {
-   bool ok = otaSessionActive && !Update.hasError() && otaBytes >= kOtaMinImageBytes && Update.end(true);
-   Serial.printf("[ota] finish ok=%d written=%u\n", ok, (unsigned)otaBytes);
+   bool sizedOk = !otaExpected || otaBytes >= otaExpected;
+   bool ok = otaSessionActive && !Update.hasError() && sizedOk && otaBytes >= kOtaMinImageBytes && Update.end(true);
+   Serial.printf("[ota] finish ok=%d written=%u expected=%u\n", ok, (unsigned)otaBytes, (unsigned)otaExpected);
+   otaCloseTcpClient();
    if (!ok && Update.isRunning()) Update.abort();
    otaBusy = false;
    otaSessionActive = false;
+   otaExpected = 0;
    if (ok) {
      server.send_P(200, "text/html", OTA_SUCCESS_PAGE);
      delay(750);
@@ -1217,12 +1295,14 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
 static bool webLoopEntered = false;
 void webLoop(){
   // Expire abandoned chunked sessions so HTTPS can resume.
-  if (otaSessionActive && (millis() - otaSessionMs) > 120000UL) {
+  if (otaSessionActive && (millis() - otaSessionMs) > 180000UL) {
     otaAbortSession("timeout");
   }
   if (webLoopEntered) return; // never nest handleClient (OTA + TLS pump)
   webLoopEntered = true;
   server.handleClient();
+  otaInitIfNeeded();
+  otaPumpTcp();
   webLoopEntered = false;
 }
 bool webOtaBusy(){return otaBusy || otaSessionActive;}
