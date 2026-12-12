@@ -50,8 +50,12 @@ static void noteProviderTransportResult(const String &status, uint32_t &backoffU
 }
 
 static bool isRateLimitStatus(const String &status) {
-  return status.indexOf("429") >= 0 || status.indexOf("cooldown") >= 0 ||
-         status.indexOf("rate limited") >= 0;
+  return status.indexOf("429") >= 0 || status.indexOf("rate limited") >= 0 ||
+         (status.indexOf("cooldown") >= 0 && status.indexOf("deferred") < 0);
+}
+
+static bool isDeferredStatus(const String &status) {
+  return status == "deferred" || status.startsWith("deferred");
 }
 
 static void keepLastSnapshot(UsageSnapshot &cached, const String &failStatus) {
@@ -634,8 +638,13 @@ void loop(){
                            ((forcedUsageMask & 0x1) || !lastCursorFetchMs || millis() - lastCursorFetchMs > interval);
     const bool dueCodex = backoffDone(codexFailBackoffUntilMs) &&
                           ((forcedUsageMask & 0x2) || !lastCodexFetchMs || millis() - lastCodexFetchMs > interval);
+    // ClaudeProvider enforces a 10‑min min-interval (and longer 429 backoff).
+    // Don't call fetch just to get a soft "deferred" that used to paint as 429 COOLDOWN.
+    const bool claudeForced = (forcedUsageMask & 0x4) != 0;
+    if (claudeForced) ClaudeProvider::clearCooldown();
     const bool dueClaude = backoffDone(claudeFailBackoffUntilMs) &&
-                           ((forcedUsageMask & 0x4) || !lastClaudeFetchMs || millis() - lastClaudeFetchMs > interval);
+                           (claudeForced || !ClaudeProvider::cooldownRemainingMs()) &&
+                           (claudeForced || !lastClaudeFetchMs || millis() - lastClaudeFetchMs > interval);
     if (dueCursor || dueCodex || dueClaude) {
       auto afterProvider = [&]() {
         paintUsageFromCache();
@@ -722,6 +731,9 @@ void loop(){
             updateClaudePace(freshClaude);
             ls = freshClaude;
             usageCacheSaveProvider('l', ls);
+          } else if (isDeferredStatus(freshClaude.status) && ls.ok) {
+            // Soft throttle — leave bars/status alone (was wrongly shown as 429 COOLDOWN).
+            Serial.printf("[usage][claude] Deferred; keeping last snapshot\n");
           } else if (ls.ok) {
             keepLastSnapshot(ls, freshClaude.status);
             Serial.printf("[usage][claude] Keeping last valid snapshot after %s\n", freshClaude.status.c_str());

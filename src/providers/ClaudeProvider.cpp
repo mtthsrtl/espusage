@@ -220,8 +220,15 @@ UsageSnapshot ClaudeProvider::fetch(const ProviderConfig &cfg, bool tls) {
 
   if (nextClaudeFetchMs && (int32_t)(millis() - nextClaudeFetchMs) < 0) {
     uint32_t remainMin = (nextClaudeFetchMs - millis() + 59999UL) / 60000UL;
-    out.status = "cooldown (" + String(remainMin) + "m)";
-    Serial.printf("[usage][claude] Skipping fetch, cooldown %um left\n", (unsigned)remainMin);
+    // Soft min-interval after a successful poll must NOT look like HTTP 429.
+    // Real Anthropic rate-limits set claudeBackoffMs > 0 and keep the 429 wording.
+    if (claudeBackoffMs) {
+      out.status = "HTTP 429 (rate limited, retry in " + String(remainMin) + "m)";
+      Serial.printf("[usage][claude] Skipping fetch, 429 backoff %um left\n", (unsigned)remainMin);
+    } else {
+      out.status = "deferred";
+      Serial.printf("[usage][claude] Skipping fetch, min-interval %um left\n", (unsigned)remainMin);
+    }
     return out;
   }
 
