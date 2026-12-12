@@ -40,9 +40,9 @@ static bool isTransportFailStatus(const String &status) {
 }
 
 static void noteProviderTransportResult(const String &status, uint32_t &backoffUntilMs) {
+  // Per-provider only — never trip the global cool-down (that would stall the others).
   if (isTransportFailStatus(status)) {
     backoffUntilMs = millis() + kProviderFailBackoffMs;
-    if (!httpTransportCoolingDown()) httpTransportTrip("usage");
   } else if (status.indexOf("online") >= 0 || status.indexOf("ok") >= 0) {
     backoffUntilMs = 0;
   }
@@ -578,15 +578,15 @@ void loop(){
   if (WiFi.status() == WL_CONNECTED) {
     const uint16_t refreshMin = config.refreshMinutes < kMinRefreshMinutes ? kMinRefreshMinutes : config.refreshMinutes;
     const uint32_t interval = (uint32_t)refreshMin * 60000UL;
-    const bool tlsReady = !httpTransportCoolingDown();
     auto backoffDone = [](uint32_t untilMs) {
       return !untilMs || (int32_t)(millis() - untilMs) >= 0;
     };
-    const bool dueCursor = tlsReady && backoffDone(cursorFailBackoffUntilMs) &&
+    // Independent per provider — a Cursor cool-down must not block Codex/Claude.
+    const bool dueCursor = backoffDone(cursorFailBackoffUntilMs) &&
                            ((forcedUsageMask & 0x1) || !lastCursorFetchMs || millis() - lastCursorFetchMs > interval);
-    const bool dueCodex = tlsReady && backoffDone(codexFailBackoffUntilMs) &&
+    const bool dueCodex = backoffDone(codexFailBackoffUntilMs) &&
                           ((forcedUsageMask & 0x2) || !lastCodexFetchMs || millis() - lastCodexFetchMs > interval);
-    const bool dueClaude = tlsReady && backoffDone(claudeFailBackoffUntilMs) &&
+    const bool dueClaude = backoffDone(claudeFailBackoffUntilMs) &&
                            ((forcedUsageMask & 0x4) || !lastClaudeFetchMs || millis() - lastClaudeFetchMs > interval);
     if (dueCursor || dueCodex || dueClaude) {
       auto afterProvider = [&]() {
@@ -599,6 +599,9 @@ void loop(){
         if (provider == 0 && dueCursor) {
           loopWatchTick("usage-cursor");
           Serial.printf("[usage] Refreshing Cursor, heap=%u\n", (unsigned)ESP.getFreeHeap());
+          us.status = "loading";
+          paintUsageFromCache();
+          loopWatchPump();
           const bool want30m = cursorFetchInclude30m;
           cursorFetchInclude30m = !cursorFetchInclude30m;
           UsageSnapshot freshCursor = cursor.fetch(config.cursor, config.verifyTls, want30m);
@@ -622,6 +625,9 @@ void loop(){
         if (provider == 1 && dueCodex) {
           loopWatchTick("usage-codex");
           Serial.printf("[usage] Refreshing Codex, heap=%u\n", (unsigned)ESP.getFreeHeap());
+          cs.status = "loading";
+          paintUsageFromCache();
+          loopWatchPump();
           UsageSnapshot freshCodex = codex.fetch(config.codex, config.verifyTls);
           if (freshCodex.ok) {
             freshCodex.receivedAtMs = millis();
@@ -644,6 +650,9 @@ void loop(){
         if (provider == 2 && dueClaude) {
           loopWatchTick("usage-claude");
           Serial.printf("[usage] Refreshing Claude, heap=%u\n", (unsigned)ESP.getFreeHeap());
+          ls.status = "loading";
+          paintUsageFromCache();
+          loopWatchPump();
           UsageSnapshot freshClaude = claude.fetch(config.claude, config.verifyTls);
           if (freshClaude.ok) {
             freshClaude.receivedAtMs = millis();

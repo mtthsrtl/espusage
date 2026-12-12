@@ -108,11 +108,7 @@ static bool request(const String &method, const String &url, const ProviderConfi
   (void)verifyTls;
   if (!url.startsWith("https://")) { error = "HTTPS required"; return false; }
   const char *label = requestLabel(url);
-  if (httpTransportCoolingDown()) {
-    error = "transport cooldown";
-    httpDiagRecord(label, -102, error);
-    return false;
-  }
+  // Global cool-down is WiFi-lost / Shelly only — usage providers stay independent.
   // Prefer one quick fail on hard refuse; second try only for lost/timeout.
   // Long retries previously starved the board into UI freezes / WDT soft stalls.
   const uint8_t maxAttempts = 2;
@@ -180,9 +176,8 @@ static bool request(const String &method, const String &url, const ProviderConfi
                     label, code, detail.c_str(), attempt, maxAttempts, (unsigned)ESP.getFreeHeap());
       http.end();
       secureClient->stop();
-      // Hard refuse / lost rarely recovers next ms — skip 2nd attempt and cool down globally.
+      // Hard refuse / lost rarely recovers next ms — skip 2nd attempt; backoff is per-provider.
       const bool hardFail = isHardTransportFail(code);
-      if (hardFail) httpTransportTrip(label);
       if (attempt < maxAttempts && isTransportError(code) && !hardFail) {
         delay(150u * attempt);
         breathe();

@@ -123,15 +123,25 @@ static String dataAge(uint32_t seconds, bool compact) {
                  : String(hours) + "H " + String(minutes) + "M " + String(seconds % 60) + "S";
 }
 
+static bool statusIsWaiting(const String &status) {
+  return status == "loading" || status.startsWith("loading") || status.startsWith("stale:");
+}
+
 static void updateProviderStatus(uint8_t provider, const UsageSnapshot &snapshot) {
   if (!providerStatusLabels[provider]) return;
+  if (snapshot.status == "loading" || snapshot.status.startsWith("loading")) {
+    lv_label_set_recolor(providerStatusLabels[provider], false);
+    const char *text = snapshot.ok ? "WAITING" : "LOADING";
+    lv_label_set_text(providerStatusLabels[provider], text);
+    lv_obj_set_style_text_color(providerStatusLabels[provider], C(0xF2A93B), 0);
+    return;
+  }
   if (!snapshot.ok) {
     lv_label_set_recolor(providerStatusLabels[provider], false);
     const char *text = "NO DATA";
     if (snapshot.status == "disabled") text = "DISABLED";
-    else if (snapshot.status == "loading" || snapshot.status.startsWith("loading")) text = "LOADING";
     lv_label_set_text(providerStatusLabels[provider], text);
-    lv_obj_set_style_text_color(providerStatusLabels[provider], C(text[0] == 'L' ? 0xF2A93B : 0x888888), 0);
+    lv_obj_set_style_text_color(providerStatusLabels[provider], C(0x888888), 0);
     return;
   }
   uint32_t ageSeconds = snapshot.receivedAtMs ? (millis() - snapshot.receivedAtMs) / 1000 : 0;
@@ -450,11 +460,18 @@ static void renderMetric(uint8_t index) {
   }
   if (window.monetary) lv_obj_add_flag(bars[index], LV_OBJ_FLAG_HIDDEN);
   else lv_obj_clear_flag(bars[index], LV_OBJ_FLAG_HIDDEN);
+  const bool waiting = statusIsWaiting(rowStatus[index]);
   lv_obj_set_style_base_dir(bars[index], columnDesign ? LV_BASE_DIR_LTR : availableView ? LV_BASE_DIR_RTL : LV_BASE_DIR_LTR, 0);
   lv_obj_set_style_bg_color(bars[index], color, LV_PART_INDICATOR);
   lv_obj_set_style_bg_grad_color(bars[index], C(gradientEndColor(colorValue)), LV_PART_INDICATOR);
   lv_obj_set_style_bg_grad_dir(bars[index], columnDesign ? LV_GRAD_DIR_VER : LV_GRAD_DIR_HOR, LV_PART_INDICATOR);
-  lv_bar_set_value(bars[index], shown < 0 ? 0 : (int)constrain(shown, 0, 100), LV_ANIM_OFF);
+  // Soft "blur" stand-in while a provider fetch/cooldown is in flight.
+  lv_obj_set_style_bg_opa(bars[index], waiting ? LV_OPA_50 : LV_OPA_COVER, LV_PART_INDICATOR);
+  if (waiting && shown < 0) {
+    lv_label_set_text(statusLabels[index], "WAITING");
+    lv_obj_set_style_text_color(statusLabels[index], C(0xF2A93B), 0);
+  }
+  lv_bar_set_value(bars[index], shown < 0 ? (waiting ? 18 : 0) : (int)constrain(shown, 0, 100), LV_ANIM_OFF);
 
   if (!window.monetary && window.elapsedPercent >= 0) {
     float elapsed = constrain(window.elapsedPercent, 0.0f, 100.0f);
@@ -1245,6 +1262,22 @@ void displayLoop() {
     toggleView();
   }
   tickPrintProgressAnim();
+  // Gentle opacity pulse on waiting/stale usage bars (blur stand-in).
+  {
+    static uint32_t lastWaitPulseMs = 0;
+    if (now - lastWaitPulseMs >= 80) {
+      lastWaitPulseMs = now;
+      const uint8_t phase = (now / 40) % 100;
+      const lv_opa_t pulseOpa = phase < 50
+        ? (lv_opa_t)(40 + phase)
+        : (lv_opa_t)(140 - phase);
+      for (uint8_t i = 0; i < METRIC_COUNT; ++i) {
+        if (!bars[i] || lv_obj_has_flag(bars[i], LV_OBJ_FLAG_HIDDEN)) continue;
+        if (!statusIsWaiting(rowStatus[i])) continue;
+        lv_obj_set_style_bg_opa(bars[i], pulseOpa, LV_PART_INDICATOR);
+      }
+    }
+  }
   if (millis() - lastStatusRefreshMs >= 1000) {
     lastStatusRefreshMs = millis();
     // Age/status labels only — avoid a forced full-screen refr_now every second
