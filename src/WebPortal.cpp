@@ -320,8 +320,13 @@ button.secondary,.button.secondary{background:#243041;color:#fff}button.danger{b
 .msg{min-height:20px;color:var(--accent)}
 .chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:#1a222d;color:var(--muted);font-size:.82rem;margin-bottom:8px}
 body .panel{display:none}
-body.page-general .panel-general,body.page-display .panel-display,body.page-shelly .panel-shelly,body.page-wifi .panel-wifi,body.page-debug .panel-debug{display:block}
-body.page-wifi form,body.page-debug form,body.page-wifi .save-bar,body.page-debug .save-bar{display:none}
+body.page-general .panel-general,body.page-display .panel-display,body.page-shelly .panel-shelly,body.page-wifi .panel-wifi,body.page-debug .panel-debug,body.page-docs .panel-docs{display:block}
+body.page-wifi form,body.page-debug form,body.page-docs form,body.page-wifi .save-bar,body.page-debug .save-bar,body.page-docs .save-bar{display:none}
+.api-table{width:100%;border-collapse:collapse;font-size:.9rem;margin:8px 0 14px}
+.api-table th,.api-table td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+.api-table th{background:#0d1219;color:#c9d4e1;font-weight:600}
+.api-table code{color:#9ed7c2}
+.api-table a{color:var(--accent2)}
 .setup .advanced,.setup form,.setup .nav,.setup .save-bar{display:none}.setup .panel-wifi{display:block!important}
 @media(max-width:760px){.grid,.row{display:block}.save-bar{position:static}}
 </style></head><body><div class=wrap>
@@ -331,8 +336,67 @@ body.page-wifi form,body.page-debug form,body.page-wifi .save-bar,body.page-debu
 <a href=/display data-page=display>Anzeige</a>
 <a href=/shelly data-page=shelly>Shelly</a>
 <a href=/wifi data-page=wifi>WLAN</a>
+<a href=/docs data-page=docs>API</a>
 <a href=/debug data-page=debug>Diagnose</a>
 </nav>
+
+<section class="panel panel-docs"><h2>API für andere Tools</h2>
+<p class=lead>Andere Homelab-Tools (Home Assistant, Skripte, Dashboards) sollen Usage hier abfragen — nicht nochmal direkt bei Cursor/Codex/Claude. Basis-URL: <code id=apiBase>http://espusage.local</code></p>
+<p class=hint>Lese-Endpunkte brauchen im LAN keinen API-Key. Keine Tokens/Secrets in den Responses. Nur im vertrauenswürdigen Heimnetz nutzen.</p>
+<h3>Usage lesen</h3>
+<table class=api-table>
+<thead><tr><th>Endpoint</th><th>Methode</th><th>Beschreibung</th></tr></thead>
+<tbody>
+<tr><td><a href=/api/usage target=_blank><code>/api/usage</code></a></td><td>GET</td><td>Verschachteltes JSON: <code>ready</code>, <code>cursor</code>, <code>codex</code>, <code>claude</code> inkl. Limits und 30‑Min-Buckets</td></tr>
+<tr><td><a href=/api/ha/sensors target=_blank><code>/api/ha/sensors</code></a></td><td>GET</td><td>Flaches Key→Value JSON für REST-Sensoren (Cursor + Codex + Claude + Gerät)</td></tr>
+<tr><td><a href=/api/ha/cursor target=_blank><code>/api/ha/cursor</code></a></td><td>GET</td><td>Nur Cursor-Keys (<code>cursor_*</code>)</td></tr>
+<tr><td><a href=/api/ha/codex target=_blank><code>/api/ha/codex</code></a></td><td>GET</td><td>Nur Codex-Keys (<code>codex_*</code>)</td></tr>
+<tr><td><a href=/api/ha/claude target=_blank><code>/api/ha/claude</code></a></td><td>GET</td><td>Nur Claude-Keys (<code>claude_*</code>)</td></tr>
+<tr><td><a href=/api/ha/device target=_blank><code>/api/ha/device</code></a></td><td>GET</td><td>Gerätemeta: IP, Uptime, Heap, RSSI, Version, …</td></tr>
+<tr><td><code>/api/usage/refresh</code></td><td>GET/POST</td><td>Sofort-Refresh der Provider anstoßen (asynchron)</td></tr>
+<tr><td><a href=/api/health target=_blank><code>/api/health</code></a></td><td>GET</td><td>Liveness: <code>{"ok":true}</code></td></tr>
+<tr><td><a href=/api/status target=_blank><code>/api/status</code></a></td><td>GET</td><td>Redigierter Runtime-Status (ohne Secrets außer im LAN-Vollzugriff)</td></tr>
+</tbody>
+</table>
+<h3>Wichtige flache Keys</h3>
+<pre class=command>cursor_models_used_percent · cursor_other_used_percent · cursor_ondemand_used_amount
+cursor_30m_tokens · cursor_30m_calls · cursor_30m_cost_cents
+codex_5h_used_percent · codex_weekly_used_percent · codex_30m_delta_pp
+claude_5h_used_percent · claude_weekly_used_percent · claude_30m_delta_pp
+ready · usage_age_ms · version · hostname · ip</pre>
+<h3>Beispiele</h3>
+<p class=hint>PowerShell</p>
+<pre class=command id=apiPsEx>Invoke-RestMethod http://espusage.local/api/ha/sensors |
+  Select-Object cursor_models_used_percent, codex_5h_used_percent, claude_weekly_used_percent</pre>
+<p class=hint>curl</p>
+<pre class=command id=apiCurlEx>curl -s http://espusage.local/api/usage | jq .cursor.primary.used_percent</pre>
+<p class=hint>Home Assistant REST</p>
+<pre class=command>rest:
+  - resource: http://espusage.local/api/ha/sensors
+    scan_interval: 60
+    sensor:
+      - name: ESP Cursor Models Used
+        value_template: "{{ value_json.cursor_models_used_percent }}"
+        unit_of_measurement: "%"
+      - name: ESP Codex 5h Used
+        value_template: "{{ value_json.codex_5h_used_percent }}"
+        unit_of_measurement: "%"
+      - name: ESP Claude Weekly Used
+        value_template: "{{ value_json.claude_weekly_used_percent }}"
+        unit_of_measurement: "%"</pre>
+<h3>MQTT (optional)</h3>
+<p class=lead>Unter Dienste → Home Assistant MQTT aktivieren. Retained States: <code>{prefix}/{hostname}/{key}</code>, Availability: <code>{prefix}/{hostname}/status</code>. Mit Discovery erscheinen Entities automatisch.</p>
+<h3>Schreiben (API-Key)</h3>
+<p class=hint>Nur mit dem Token-Webhook-API-Key aus den Einstellungen.</p>
+<table class=api-table>
+<thead><tr><th>Endpoint</th><th>Methode</th><th>Beschreibung</th></tr></thead>
+<tbody>
+<tr><td><code>/api/tokens</code></td><td>POST</td><td>Cursor/Codex/Claude-Tokens aktualisieren + Refresh</td></tr>
+<tr><td><code>/api/reboot</code></td><td>POST</td><td>Neustart (<code>api_key=…</code>)</td></tr>
+</tbody>
+</table>
+<p class=hint>Weitere Endpunkte (Display, View, Shelly, OTA, WiFi) stehen im Git-README.</p>
+</section>
 
 <section class="panel panel-wifi"><h2>WLAN</h2>
 <p class=lead>Netzwerk wählen oder manuell eintragen. Zugangsdaten liegen nur lokal im NVS des ESP32.</p>
@@ -532,9 +596,10 @@ body.page-wifi form,body.page-debug form,body.page-wifi .save-bar,body.page-debu
 </div>
 </div>
 <script>
-const page=location.pathname=='/display'?'display':location.pathname=='/shelly'?'shelly':location.pathname=='/wifi'?'wifi':location.pathname=='/debug'?'debug':'general';
+const page=location.pathname=='/display'?'display':location.pathname=='/shelly'?'shelly':location.pathname=='/wifi'?'wifi':location.pathname=='/docs'?'docs':location.pathname=='/debug'?'debug':'general';
 document.body.classList.add('page-'+page);document.querySelector(`[data-page=${page}]`)?.classList.add('active');
 const q=s=>document.querySelector(s), msg=t=>{const m=q('#wifiMsg'); if(m) m.textContent=t};
+if(page==='docs'){const i=q('#intro');if(i)i.textContent='HTTP-API zum Abfragen der AI-Usage durch Home Assistant und andere Tools — ohne Doppelabfrage bei den Providern.';}
 q('#networks')&&(q('#networks').onchange=()=>{if(q('#networks').value)q('#manual').value=q('#networks').value});
 async function scan(){msg('Scanne…');q('#networks').innerHTML='<option value="">Scanne…</option>';try{let r=await fetch('/api/wifi/scan'),a=await r.json();q('#networks').innerHTML='<option value="">Netz wählen</option>';a.forEach(n=>{let o=document.createElement('option');o.value=n.ssid;o.textContent=`${n.secure?'🔒 ':' '}${n.ssid} (${n.rssi} dBm)`;q('#networks').append(o)});msg(a.length?`${a.length} Netz(e) gefunden`:'Keine Netze – SSID manuell eintragen.')}catch(e){msg('Scan fehlgeschlagen.')}}
 async function saveWifi(){let ssid=q('#manual').value.trim(),password=q('#wifi_pw').value;if(!ssid){msg('Bitte SSID wählen oder eintragen.');return}msg('Speichere…');let b=new URLSearchParams({ssid,password});let r=await fetch('/api/wifi',{method:'POST',body:b});msg(await r.text())}
@@ -559,7 +624,12 @@ if(s.secrets_visible){
   setVal('[name=bambu_pw]',s.bambu_password);setVal('[name=bambu_code]',s.bambu_code);setVal('[name=bambu_token]',s.bambu_token);
   setVal('[name=shelly_key]',s.shelly_key);setVal('[name=mqtt_pw]',s.mqtt_password);setVal('#wifi_pw',s.wifi_password);
 }
-const ver=s.version||'—';if(q('#buildVersion'))q('#buildVersion').textContent=ver;if(q('#buildVersionOta'))q('#buildVersionOta').textContent=ver;if(s.setup_mode||page==='wifi')scan();if(page==='debug'){loadUsage();loadTouch();setInterval(loadUsage,15000);setInterval(loadTouch,2000)}}).catch(()=>{q('#intro').textContent='Status nicht erreichbar. Seite neu laden.';});
+const ver=s.version||'—';if(q('#buildVersion'))q('#buildVersion').textContent=ver;if(q('#buildVersionOta'))q('#buildVersionOta').textContent=ver;
+const base=(s.ip?('http://'+s.ip):(location.origin||'http://espusage.local'));
+if(q('#apiBase'))q('#apiBase').textContent=base;
+if(q('#apiPsEx'))q('#apiPsEx').textContent=`Invoke-RestMethod ${base}/api/ha/sensors |\n  Select-Object cursor_models_used_percent, codex_5h_used_percent, claude_weekly_used_percent`;
+if(q('#apiCurlEx'))q('#apiCurlEx').textContent=`curl -s ${base}/api/usage | jq .cursor.primary.used_percent`;
+if(s.setup_mode||page==='wifi')scan();if(page==='debug'){loadUsage();loadTouch();setInterval(loadUsage,15000);setInterval(loadTouch,2000)}}).catch(()=>{q('#intro').textContent='Status nicht erreichbar. Seite neu laden.';});
 </script></body></html>)HTML";
 
 static void addWindowJson(JsonObject target, const UsageWindow &window) {
@@ -695,6 +765,7 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
  server.on("/display",HTTP_GET,[]{server.send_P(200,"text/html",PAGE);});
  server.on("/shelly",HTTP_GET,[]{server.send_P(200,"text/html",PAGE);});
  server.on("/wifi",HTTP_GET,[]{server.send_P(200,"text/html",PAGE);});
+ server.on("/docs",HTTP_GET,[]{server.send_P(200,"text/html",PAGE);});
  server.on("/debug",HTTP_GET,[]{server.send_P(200,"text/html",PAGE);});
  server.on("/api/screenshot",HTTP_GET,[]{sendDisplayScreenshot();});
  server.on("/api/status",HTTP_GET,[]{
