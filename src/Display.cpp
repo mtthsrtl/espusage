@@ -123,8 +123,35 @@ static String dataAge(uint32_t seconds, bool compact) {
                  : String(hours) + "H " + String(minutes) + "M " + String(seconds % 60) + "S";
 }
 
+static bool statusIsRateLimit(const String &status) {
+  return status.startsWith("429:") || status.indexOf("429") >= 0 ||
+         status.indexOf("cooldown") >= 0 || status.indexOf("rate limited") >= 0;
+}
+
 static bool statusIsWaiting(const String &status) {
-  return status == "loading" || status.startsWith("loading") || status.startsWith("stale:");
+  return status == "loading" || status.startsWith("loading") ||
+         status.startsWith("stale:") || statusIsRateLimit(status);
+}
+
+static String rateLimitRemainLabel(const String &status) {
+  // Pull "15m" / "5m" out of "... retry in 15m" or "cooldown (5m)".
+  int open = status.indexOf("cooldown (");
+  if (open >= 0) {
+    open += 10;
+    int close = status.indexOf(')', open);
+    if (close > open) return status.substring(open, close);
+  }
+  int retry = status.indexOf("retry in ");
+  if (retry >= 0) {
+    retry += 9;
+    int end = retry;
+    while (end < (int)status.length() &&
+           ((status[end] >= '0' && status[end] <= '9') || status[end] == 'm' || status[end] == 'M')) {
+      ++end;
+    }
+    if (end > retry) return status.substring(retry, end);
+  }
+  return "";
 }
 
 static void updateProviderStatus(uint8_t provider, const UsageSnapshot &snapshot) {
@@ -138,10 +165,26 @@ static void updateProviderStatus(uint8_t provider, const UsageSnapshot &snapshot
   }
   if (!snapshot.ok) {
     lv_label_set_recolor(providerStatusLabels[provider], false);
+    if (statusIsRateLimit(snapshot.status)) {
+      String remain = rateLimitRemainLabel(snapshot.status);
+      String text = remain.length() ? ("429 COOLDOWN - " + remain) : "429 COOLDOWN";
+      lv_label_set_text(providerStatusLabels[provider], text.c_str());
+      lv_obj_set_style_text_color(providerStatusLabels[provider], C(0xF2A93B), 0);
+      return;
+    }
     const char *text = "NO DATA";
     if (snapshot.status == "disabled") text = "DISABLED";
     lv_label_set_text(providerStatusLabels[provider], text);
     lv_obj_set_style_text_color(providerStatusLabels[provider], C(0x888888), 0);
+    return;
+  }
+  if (statusIsRateLimit(snapshot.status)) {
+    String remain = rateLimitRemainLabel(snapshot.status);
+    String text = remain.length()
+      ? "#F0A020 429 COOLDOWN - " + remain + "#"
+      : "#F0A020 429 COOLDOWN#";
+    lv_label_set_recolor(providerStatusLabels[provider], true);
+    lv_label_set_text(providerStatusLabels[provider], text.c_str());
     return;
   }
   uint32_t ageSeconds = snapshot.receivedAtMs ? (millis() - snapshot.receivedAtMs) / 1000 : 0;

@@ -47,6 +47,16 @@ static void noteProviderTransportResult(const String &status, uint32_t &backoffU
     backoffUntilMs = 0;
   }
 }
+
+static bool isRateLimitStatus(const String &status) {
+  return status.indexOf("429") >= 0 || status.indexOf("cooldown") >= 0 ||
+         status.indexOf("rate limited") >= 0;
+}
+
+static void keepLastSnapshot(UsageSnapshot &cached, const String &failStatus) {
+  // Rate-limit is intentional wait — don't label it as generic "stale" error.
+  cached.status = isRateLimitStatus(failStatus) ? ("429: " + failStatus) : ("stale: " + failStatus);
+}
 static uint8_t forcedUsageMask = 0; // bit0 cursor, bit1 codex, bit2 claude
 static bool servicesReady = false;
 static esp_reset_reason_t bootResetReason = ESP_RST_UNKNOWN;
@@ -610,7 +620,7 @@ void loop(){
             if (!want30m && us.ok && us.recent30m.available) freshCursor.recent30m = us.recent30m;
             us = freshCursor;
           } else if (us.ok) {
-            us.status = "stale: " + freshCursor.status;
+            keepLastSnapshot(us, freshCursor.status);
             Serial.printf("[usage][cursor] Keeping last valid snapshot after %s\n", freshCursor.status.c_str());
           } else us = freshCursor;
           Serial.printf("[usage][cursor] %s (30m=%s)\n", us.status.c_str(), want30m ? "fetch" : "reuse");
@@ -635,7 +645,7 @@ void loop(){
             applyCodexCreditsFallback(freshCodex);
             cs = freshCodex;
           } else if (cs.ok) {
-            cs.status = "stale: " + freshCodex.status;
+            keepLastSnapshot(cs, freshCodex.status);
             Serial.printf("[usage][codex] Keeping last valid snapshot after %s\n", freshCodex.status.c_str());
           } else cs = freshCodex;
           Serial.printf("[usage][codex] %s\n", cs.status.c_str());
@@ -672,7 +682,7 @@ void loop(){
             updateClaudePace(freshClaude);
             ls = freshClaude;
           } else if (ls.ok) {
-            ls.status = "stale: " + freshClaude.status;
+            keepLastSnapshot(ls, freshClaude.status);
             Serial.printf("[usage][claude] Keeping last valid snapshot after %s\n", freshClaude.status.c_str());
           } else ls = freshClaude;
           Serial.printf("[usage][claude] %s\n", ls.status.c_str());
