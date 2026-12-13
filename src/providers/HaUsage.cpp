@@ -38,33 +38,118 @@ static bool isTruthy(const String &raw) {
   return s == "on" || s == "true" || s == "1" || s == "yes";
 }
 
+static constexpr const char *kBerlinTz = "CET-1CEST,M3.5.0/2,M10.5.0/3";
+
+static int germanMonth(const String &name) {
+  String n = name;
+  n.toLowerCase();
+  if (n.startsWith("jan")) return 1;
+  if (n.startsWith("feb")) return 2;
+  if (n.startsWith("mär") || n.startsWith("mar") || n.startsWith("mae")) return 3;
+  if (n.startsWith("apr")) return 4;
+  if (n.startsWith("mai") || n.startsWith("may")) return 5;
+  if (n.startsWith("jun")) return 6;
+  if (n.startsWith("jul")) return 7;
+  if (n.startsWith("aug")) return 8;
+  if (n.startsWith("sep")) return 9;
+  if (n.startsWith("okt") || n.startsWith("oct")) return 10;
+  if (n.startsWith("nov")) return 11;
+  if (n.startsWith("dez") || n.startsWith("dec")) return 12;
+  return 0;
+}
+
+static time_t parseResetEpoch(const String &raw) {
+  String s = raw;
+  s.trim();
+  if (!s.length() || s == "unknown" || s == "unavailable" || s == "none" || s == "None") return 0;
+
+  // Unix seconds from HA as_timestamp()
+  if (s.length() >= 10 && s.length() <= 12) {
+    bool digits = true;
+    for (unsigned i = 0; i < s.length(); ++i) {
+      if (s[i] < '0' || s[i] > '9') { digits = false; break; }
+    }
+    if (digits) {
+      long v = s.toInt();
+      if (v > 1700000000L) return (time_t)v;
+    }
+  }
+
+  int y = 0, mo = 0, d = 0, h = 0, mi = 0, sec = 0;
+  // ISO: 2026-12-30T13:02:28+00:00 / 2026-12-30 13:02:28
+  if (sscanf(s.c_str(), "%d-%d-%dT%d:%d:%d", &y, &mo, &d, &h, &mi, &sec) == 6 ||
+      sscanf(s.c_str(), "%d-%d-%d %d:%d:%d", &y, &mo, &d, &h, &mi, &sec) == 6) {
+    int off = 0;
+    int zPos = s.indexOf('Z');
+    int plus = s.lastIndexOf('+');
+    int minus = s.lastIndexOf('-');
+    auto parseOff = [&](int pos, int sign) {
+      if (pos < 10 || pos + 5 > (int)s.length()) return;
+      int oh = s.substring(pos + 1, pos + 3).toInt();
+      int om = 0;
+      if (pos + 5 <= (int)s.length()) om = s.substring(pos + 4, pos + 6).toInt();
+      off = sign * (oh * 3600 + om * 60);
+    };
+    if (zPos > 10) off = 0;
+    else if (plus > 10) parseOff(plus, 1);
+    else if (minus > 19) parseOff(minus, -1);
+    struct tm t = {};
+    t.tm_year = y - 1900;
+    t.tm_mon = mo - 1;
+    t.tm_mday = d;
+    t.tm_hour = h;
+    t.tm_min = mi;
+    t.tm_sec = sec;
+    setenv("TZ", "UTC0", 1);
+    tzset();
+    time_t utc = mktime(&t);
+    setenv("TZ", kBerlinTz, 1);
+    tzset();
+    if (utc <= 0) return 0;
+    return utc - off;
+  }
+
+  // HA UI locale: "30. Dezember 2026 um 14:02"
+  char month[24] = {};
+  if (sscanf(s.c_str(), "%d. %23s %d um %d:%d", &d, month, &y, &h, &mi) == 5) {
+    mo = germanMonth(String(month));
+    if (y > 2000 && mo >= 1 && d >= 1) {
+      struct tm t = {};
+      t.tm_year = y - 1900;
+      t.tm_mon = mo - 1;
+      t.tm_mday = d;
+      t.tm_hour = h;
+      t.tm_min = mi;
+      setenv("TZ", kBerlinTz, 1);
+      tzset();
+      return mktime(&t);
+    }
+  }
+  return 0;
+}
+
 static String prettyReset(const String &raw) {
   String s = raw;
   s.trim();
-  if (!s.length() || s == "unknown" || s == "unavailable" || s == "none") return "";
-  // ISO-ish: 2026-12-13T18:04:00+01:00 or 2026-12-13 18:04:00
-  int tPos = s.indexOf('T');
-  if (tPos < 0) tPos = s.indexOf(' ');
-  if (tPos > 0 && s.length() >= tPos + 6) {
-    String date = s.substring(0, tPos);
-    String hm = s.substring(tPos + 1, tPos + 6);
-    int y = 0, mo = 0, d = 0;
-    if (date.length() >= 10) {
-      y = date.substring(0, 4).toInt();
-      mo = date.substring(5, 7).toInt();
-      d = date.substring(8, 10).toInt();
-    }
-    time_t now = time(nullptr);
-    if (y > 0 && now > 1700000000) {
+  if (!s.length() || s == "unknown" || s == "unavailable" || s == "none" || s == "None") return "";
+  time_t end = parseResetEpoch(s);
+  time_t now = time(nullptr);
+  if (end > 0) {
+    setenv("TZ", kBerlinTz, 1);
+    tzset();
+    struct tm endTm = {};
+    localtime_r(&end, &endTm);
+    char buf[28];
+    if (now > 1700000000) {
       struct tm nowTm = {};
       localtime_r(&now, &nowTm);
-      if (nowTm.tm_mday == d && (nowTm.tm_mon + 1) == mo && (nowTm.tm_year + 1900) == y)
-        return "reset " + hm;
-      char buf[24];
-      snprintf(buf, sizeof(buf), "reset %02d.%02d. %s", d, mo, hm.c_str());
-      return String(buf);
+      if (nowTm.tm_mday == endTm.tm_mday && nowTm.tm_mon == endTm.tm_mon && nowTm.tm_year == endTm.tm_year) {
+        snprintf(buf, sizeof(buf), "reset %02d:%02d", endTm.tm_hour, endTm.tm_min);
+        return String(buf);
+      }
     }
-    return "reset " + hm;
+    snprintf(buf, sizeof(buf), "reset %02d.%02d. %02d:%02d", endTm.tm_mday, endTm.tm_mon + 1, endTm.tm_hour, endTm.tm_min);
+    return String(buf);
   }
   if (s.length() > 28) return s.substring(0, 28);
   return s;
@@ -250,6 +335,12 @@ static void fillCursor(JsonObjectConst d, UsageSnapshot &out) {
       out.tertiary.usedAmount = odLim - odRem;
       out.tertiary.usedPercent = constrain(100.0f * (odLim - odRem) / odLim, 0.0f, 100.0f);
     }
+  }
+  String reset = prettyReset(strVal(d["c_reset"]));
+  if (reset.length()) {
+    out.primary.resetText = reset;
+    out.secondary.resetText = reset;
+    out.tertiary.resetText = reset;
   }
   out.ok = out.primary.usedPercent >= 0 || out.secondary.usedPercent >= 0;
   out.status = out.ok ? "online (Home Assistant)" : "HA: Cursor sensors missing";

@@ -683,6 +683,11 @@ void loop(){
           usageCacheSaveProvider(cacheKey, cached);
         } else if (cached.ok) {
           keepLastSnapshot(cached, fresh.status.length() ? fresh.status : "HA fetch failed");
+          // Keep HA billing/reset even when usage % is stale (Cursor cache said "unavailable").
+          if (fresh.primary.resetText.length()) cached.primary.resetText = fresh.primary.resetText;
+          if (fresh.secondary.resetText.length()) cached.secondary.resetText = fresh.secondary.resetText;
+          if (fresh.tertiary.resetText.length()) cached.tertiary.resetText = fresh.tertiary.resetText;
+          usageCacheSaveProvider(cacheKey, cached);
         } else cached = fresh;
       };
       applyHa(us, freshCursor, config.cursor.enabled, 'c');
