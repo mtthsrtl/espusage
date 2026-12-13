@@ -128,33 +128,46 @@ static time_t parseResetEpoch(const String &raw) {
   return 0;
 }
 
+static String formatRemaining(time_t end, time_t now) {
+  if (end <= now) return "jetzt";
+  uint32_t sec = (uint32_t)(end - now);
+  uint32_t days = sec / 86400UL;
+  sec %= 86400UL;
+  uint32_t hours = sec / 3600UL;
+  uint32_t mins = (sec % 3600UL) / 60UL;
+  char buf[40];
+  if (days > 0) {
+    snprintf(buf, sizeof(buf), "noch %u %s %u Stunde%s",
+             (unsigned)days, days == 1 ? "Tag" : "Tage",
+             (unsigned)hours, hours == 1 ? "" : "n");
+    return String(buf);
+  }
+  if (hours > 0) {
+    snprintf(buf, sizeof(buf), "noch %u Stunde%s %u Minute%s",
+             (unsigned)hours, hours == 1 ? "" : "n",
+             (unsigned)mins, mins == 1 ? "" : "n");
+    return String(buf);
+  }
+  snprintf(buf, sizeof(buf), "noch %u Minute%s", (unsigned)mins, mins == 1 ? "" : "n");
+  return String(buf);
+}
+
 static String prettyReset(const String &raw) {
   String s = raw;
   s.trim();
   if (!s.length() || s == "unknown" || s == "unavailable" || s == "none" || s == "None") return "";
+  if (s.startsWith("noch ") || s == "jetzt") return s;
   time_t end = parseResetEpoch(s);
   time_t now = time(nullptr);
-  if (end > 0 && now > 1700000000) {
-    if (end <= now) return "jetzt";
-    uint32_t sec = (uint32_t)(end - now);
-    uint32_t days = sec / 86400UL;
-    sec %= 86400UL;
-    uint32_t hours = sec / 3600UL;
-    uint32_t mins = (sec % 3600UL) / 60UL;
-    char buf[40];
-    if (days > 0) {
-      snprintf(buf, sizeof(buf), "noch %u %s %u Stunde%s",
-               (unsigned)days, days == 1 ? "Tag" : "Tage",
-               (unsigned)hours, hours == 1 ? "" : "n");
-      return String(buf);
-    }
-    if (hours > 0) {
-      snprintf(buf, sizeof(buf), "noch %u Stunde%s %u Minute%s",
-               (unsigned)hours, hours == 1 ? "" : "n",
-               (unsigned)mins, mins == 1 ? "" : "n");
-      return String(buf);
-    }
-    snprintf(buf, sizeof(buf), "noch %u Minute%s", (unsigned)mins, mins == 1 ? "" : "n");
+  if (end > 0 && now > 1700000000) return formatRemaining(end, now);
+  if (end > 0) {
+    // NTP not ready yet — show Berlin clock as temporary fallback.
+    setenv("TZ", kBerlinTz, 1);
+    tzset();
+    struct tm endTm = {};
+    localtime_r(&end, &endTm);
+    char buf[28];
+    snprintf(buf, sizeof(buf), "reset %02d.%02d. %02d:%02d", endTm.tm_mday, endTm.tm_mon + 1, endTm.tm_hour, endTm.tm_min);
     return String(buf);
   }
   if (s.length() > 28) return s.substring(0, 28);
