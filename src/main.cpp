@@ -577,7 +577,8 @@ void setup(){
   }
   bool rotateSecondary=config.codex.enabled&&config.codex.token.length()>0&&config.claude.enabled&&config.claude.token.length()>0;
   displayUpdate(cs,us,ls,rotateSecondary,config.warningPercent,config.criticalPercent,config.refreshMinutes);
-  bambu.configure(config.bambu);bambu.setActive(config.bambu.enabled);
+  // Defer Bambu cloud MQTT — a blocking TLS connect right after boot wedges HTTP :80.
+  bambu.configure(config.bambu);bambu.setActive(false);
   shelly.configure(config.shelly);shelly.setActive(config.shelly.enabled);
   power.configure(config.power, config.shelly);power.setActive(config.power.enabled);
   // Defer Shelly AMS cloud TLS into loop() — a boot-time refresh previously
@@ -624,6 +625,14 @@ void loop(){
   maintainWifi();
   displayLoop(); webLoop(); updateDisplayPower(); updateAutomaticReboot();
   if (webOtaBusy()) return;
+  {
+    static bool bambuArmed = false;
+    if (!bambuArmed && config.bambu.enabled && millis() > 20000UL) {
+      bambuArmed = true;
+      bambu.setActive(true);
+      Serial.println("[bambu] Deferred activate after boot settle");
+    }
+  }
   haMqttLoop();
   if (webOtaBusy()) return;
 

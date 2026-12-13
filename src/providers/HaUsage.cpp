@@ -315,8 +315,9 @@ static bool haRequestTemplate(const AppConfig &cfg, JsonDocument &out, String &e
     delete plain; delete secure;
     return false;
   }
-  http.setConnectTimeout(4000);
-  http.setTimeout(8000);
+  // UniFi client isolation often blackholes HA; keep the stall short so :80 stays alive.
+  http.setConnectTimeout(1500);
+  http.setTimeout(4000);
   http.setReuse(false);
   http.addHeader("Authorization", "Bearer " + cfg.ha.token);
   http.addHeader("Content-Type", "application/json");
