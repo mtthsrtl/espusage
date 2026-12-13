@@ -228,7 +228,7 @@ static bool haRequestTemplate(const AppConfig &cfg, JsonDocument &out, String &e
       "\"l_credits\":states('sensor.claude_usage_matthias_pro_extra_usage_credits'),"
       "\"l_pace\":states('sensor.claude_usage_matthias_pro_week_usage_pace'),"
       "\"l_err\":states('sensor.claude_usage_matthias_pro_api_error')"
-      "} }}";
+      "} | tojson }}";
 
   String body;
   {
