@@ -602,6 +602,13 @@ void setup(){
     webUpdateUsage(cs, us, ls);
     haMqttPublish(us, cs, ls, buildDeviceMeta());
   }
+  webOnHaPush([](const UsageSnapshot &cursor, const UsageSnapshot &codex, const UsageSnapshot &claude) {
+    if (config.cursor.enabled) { us = cursor; usageCacheSaveProvider('c', us); }
+    if (config.codex.enabled) { cs = codex; usageCacheSaveProvider('x', cs); }
+    if (config.claude.enabled) { ls = claude; usageCacheSaveProvider('l', ls); }
+    lastCursorFetchMs = lastCodexFetchMs = lastClaudeFetchMs = millis();
+    paintUsageFromCache();
+  });
   servicesReady = true;
   Serial.println("[boot] Web portal ready");
 }
@@ -690,14 +697,12 @@ void loop(){
           usageCacheSaveProvider(cacheKey, cached);
         } else cached = fresh;
       };
-      applyHa(us, freshCursor, config.cursor.enabled, 'c');
-      applyHa(cs, freshCodex, config.codex.enabled, 'x');
-      applyHa(ls, freshClaude, config.claude.enabled, 'l');
-      if (!any && haErr.length()) {
+      if (any) {
+        applyHa(us, freshCursor, config.cursor.enabled, 'c');
+        applyHa(cs, freshCodex, config.codex.enabled, 'x');
+        applyHa(ls, freshClaude, config.claude.enabled, 'l');
+      } else if (haErr.length()) {
         Serial.printf("[usage][hass] %s\n", haErr.c_str());
-        if (config.cursor.enabled && !us.ok) us.status = haErr;
-        if (config.codex.enabled && !cs.ok) cs.status = haErr;
-        if (config.claude.enabled && !ls.ok) ls.status = haErr;
       }
       lastCursorFetchMs = lastCodexFetchMs = lastClaudeFetchMs = millis();
       forcedUsageMask = 0;

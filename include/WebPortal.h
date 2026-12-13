@@ -9,6 +9,8 @@ using BambuSessionHandler = void (*)();
 using ShellySessionHandler = void (*)();
 using ShellyRefreshHandler = bool (*)();
 using OtaGateHandler = void (*)(bool busy);
+using HaPushHandler = void (*)(const UsageSnapshot &cursor, const UsageSnapshot &codex, const UsageSnapshot &claude);
+void webOnHaPush(HaPushHandler handler);
 void webBegin(AppConfig &config, bool setupMode, UsageRefreshHandler refreshHandler, ViewChangeHandler viewHandler = nullptr, BambuSessionHandler sessionHandler = nullptr, ShellySessionHandler shellyHandler = nullptr, ShellyRefreshHandler shellyRefresh = nullptr, OtaGateHandler otaGate = nullptr);
 void webLoop();
 bool webOtaBusy();

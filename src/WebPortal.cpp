@@ -5,6 +5,7 @@
 #include "HaMqtt.h"
 #include "providers/ClaudeProvider.h"
 #include "providers/HttpJson.h"
+#include "providers/HaUsage.h"
 #include "LoopWatch.h"
 #include <WebServer.h>
 #include <Update.h>
@@ -128,6 +129,7 @@ static BambuSessionHandler applyBambuSession;
 static ShellySessionHandler applyShellySession;
 static ShellyRefreshHandler requestShellyRefresh;
 static OtaGateHandler otaGateServices;
+static HaPushHandler applyHaPush;
 static ShellyStatus latestShelly;
 static bool hasShellySnapshot = false;
 static UsageSnapshot latestCodex;
@@ -1057,6 +1059,25 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
    if(requestUsageRefresh) requestUsageRefresh();
    server.send(200,"application/json","{\"ok\":true}");
  });
+ server.on("/api/ha/push",HTTP_POST,[]{
+   if(!isPrivateLanClient() && !authorizeSensitiveApi()) return;
+   String body=server.arg("plain"); body.trim();
+   if(!body.length()) body=server.arg("data");
+   if(!body.length()){server.send(400,"application/json","{\"ok\":false,\"error\":\"empty body\"}");return;}
+   JsonDocument doc;
+   DeserializationError err=deserializeJson(doc, body);
+   if(err){server.send(400,"application/json","{\"ok\":false,\"error\":\"invalid json\"}");return;}
+   JsonObjectConst root=doc.as<JsonObjectConst>();
+   UsageSnapshot cursor,codex,claude;
+   if(!haUsageApplyDocument(root,cursor,codex,claude)){
+     server.send(422,"application/json","{\"ok\":false,\"error\":\"no usage fields\"}");
+     return;
+   }
+   if(applyHaPush) applyHaPush(cursor,codex,claude);
+   else { latestCursor=cursor; latestCodex=codex; latestClaude=claude; hasUsageSnapshot=true; }
+   Serial.printf("[ha][push] Cursor reset=%s\n", cursor.primary.resetText.c_str());
+   server.send(200,"application/json","{\"ok\":true}");
+ });
  server.on("/api/bambu/session",HTTP_POST,[]{
    // Trusted LAN helper: push a cloud session obtained on a PC (Cloudflare often blocks ESP login).
    if(!cfg){server.send(500,"application/json","{\"ok\":false,\"error\":\"config unavailable\"}");return;}
@@ -1416,6 +1437,7 @@ void webLoop(){
   webLoopEntered = false;
 }
 bool webOtaBusy(){return otaBusy || otaSessionActive;}
+void webOnHaPush(HaPushHandler handler){ applyHaPush = handler; }
 void webUpdateUsage(const UsageSnapshot &codex, const UsageSnapshot &cursor, const UsageSnapshot &claude) {
   latestCodex = codex;
   latestCursor = cursor;

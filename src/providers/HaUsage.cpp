@@ -394,6 +394,18 @@ static void fillClaude(JsonObjectConst d, UsageSnapshot &out) {
   out.status = out.ok ? "online (Home Assistant)" : "HA: Claude sensors missing";
 }
 
+bool haUsageApplyDocument(JsonObjectConst root, UsageSnapshot &cursor, UsageSnapshot &codex,
+                          UsageSnapshot &claude) {
+  if (root.isNull()) return false;
+  fillCursor(root, cursor);
+  fillCodex(root, codex);
+  fillClaude(root, claude);
+  cursor.receivedAtMs = millis();
+  codex.receivedAtMs = millis();
+  claude.receivedAtMs = millis();
+  return cursor.ok || codex.ok || claude.ok;
+}
+
 bool haUsageFetchAll(const AppConfig &cfg, UsageSnapshot &cursor, UsageSnapshot &codex,
                      UsageSnapshot &claude, String &error) {
   JsonDocument doc;
@@ -403,11 +415,5 @@ bool haUsageFetchAll(const AppConfig &cfg, UsageSnapshot &cursor, UsageSnapshot 
     error = "HA template did not return an object";
     return false;
   }
-  fillCursor(root, cursor);
-  fillCodex(root, codex);
-  fillClaude(root, claude);
-  cursor.receivedAtMs = millis();
-  codex.receivedAtMs = millis();
-  claude.receivedAtMs = millis();
-  return cursor.ok || codex.ok || claude.ok;
+  return haUsageApplyDocument(root, cursor, codex, claude);
 }
