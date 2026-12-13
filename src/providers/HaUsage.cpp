@@ -152,16 +152,22 @@ static String formatRemaining(time_t end, time_t now) {
   return String(buf);
 }
 
-static String prettyReset(const String &raw) {
+static time_t clockNow(time_t overrideNow = 0) {
+  if (overrideNow > 1700000000) return overrideNow;
+  time_t now = time(nullptr);
+  return now > 1700000000 ? now : 0;
+}
+
+static String prettyReset(const String &raw, time_t nowOverride = 0) {
   String s = raw;
   s.trim();
   if (!s.length() || s == "unknown" || s == "unavailable" || s == "none" || s == "None") return "";
   if (s.startsWith("noch ") || s == "jetzt") return s;
   time_t end = parseResetEpoch(s);
-  time_t now = time(nullptr);
-  if (end > 0 && now > 1700000000) return formatRemaining(end, now);
+  time_t now = clockNow(nowOverride);
+  if (end > 0 && now > 0) return formatRemaining(end, now);
   if (end > 0) {
-    // NTP not ready yet — show Berlin clock as temporary fallback.
+    // No usable clock yet — show Berlin clock as temporary fallback.
     setenv("TZ", kBerlinTz, 1);
     tzset();
     struct tm endTm = {};
@@ -186,15 +192,15 @@ static float usedFromPair(const String &usedRaw, const String &remainRaw) {
   return -1;
 }
 
-static void setWindow(UsageWindow &w, const char *label, float used, const String &resetRaw) {
+static void setWindow(UsageWindow &w, const char *label, float used, const String &resetRaw, time_t nowOverride = 0) {
   w.label = label;
   w.usedPercent = used;
-  w.resetText = prettyReset(resetRaw);
+  w.resetText = prettyReset(resetRaw, nowOverride);
 }
 
 // Pace marker on the bar = how far we are through the billing/reset window.
 static void applyElapsed(UsageWindow &w, const String &startRaw, const String &endRaw,
-                         uint32_t fallbackWindowSec = 0, float forcedElapsed = -1) {
+                         uint32_t fallbackWindowSec = 0, float forcedElapsed = -1, time_t nowOverride = 0) {
   if (forcedElapsed >= 0) {
     w.elapsedPercent = constrain(forcedElapsed, 0.0f, 100.0f);
   }
@@ -205,8 +211,8 @@ static void applyElapsed(UsageWindow &w, const String &startRaw, const String &e
   if (start > 0 && end > start) {
     w.windowSeconds = (uint32_t)(end - start);
     if (forcedElapsed < 0) {
-      time_t now = time(nullptr);
-      if (now > 1700000000) {
+      time_t now = clockNow(nowOverride);
+      if (now > 0) {
         float elapsed = 100.0f * (float)(now - start) / (float)(end - start);
         w.elapsedPercent = constrain(elapsed, 0.0f, 100.0f);
       }
@@ -230,6 +236,12 @@ static String strVal(JsonVariantConst v) {
   if (v.is<bool>()) return v.as<bool>() ? "true" : "false";
   if (v.is<int>() || v.is<long>() || v.is<unsigned>()) return String((long)v.as<long>());
   return String((const char *)(v.as<const char *>() ? v.as<const char *>() : ""));
+}
+
+static time_t nowFromDoc(JsonObjectConst d) {
+  if (d["c_now"].isNull()) return 0;
+  long v = strVal(d["c_now"]).toInt();
+  return v > 1700000000L ? (time_t)v : 0;
 }
 
 static bool haRequestTemplate(const AppConfig &cfg, JsonDocument &out, String &error) {
@@ -360,8 +372,9 @@ static void fillCursor(JsonObjectConst d, UsageSnapshot &out) {
   out.provider = "Cursor";
   out.plan = strVal(d["c_plan"]);
   if (!out.plan.length() || out.plan == "unknown") out.plan = "Cursor";
-  setWindow(out.primary, "CURSOR MODELS", usedFromPair(strVal(d["c_models_u"]), strVal(d["c_models_r"])), strVal(d["c_reset"]));
-  setWindow(out.secondary, "OTHER MODELS", usedFromPair(strVal(d["c_other_u"]), strVal(d["c_other_r"])), strVal(d["c_reset"]));
+  const time_t nowOv = nowFromDoc(d);
+  setWindow(out.primary, "CURSOR MODELS", usedFromPair(strVal(d["c_models_u"]), strVal(d["c_models_r"])), strVal(d["c_reset"]), nowOv);
+  setWindow(out.secondary, "OTHER MODELS", usedFromPair(strVal(d["c_other_u"]), strVal(d["c_other_r"])), strVal(d["c_reset"]), nowOv);
   out.tertiary.label = "ON DEMAND";
   float odUsed = -1, odLim = -1, odRem = -1;
   bool hasU = parseNumber(strVal(d["c_od_u"]), odUsed);
@@ -378,7 +391,7 @@ static void fillCursor(JsonObjectConst d, UsageSnapshot &out) {
       out.tertiary.usedPercent = constrain(100.0f * (odLim - odRem) / odLim, 0.0f, 100.0f);
     }
   }
-  String reset = prettyReset(strVal(d["c_reset"]));
+  String reset = prettyReset(strVal(d["c_reset"]), nowOv);
   if (reset.length()) {
     out.primary.resetText = reset;
     out.secondary.resetText = reset;
@@ -386,9 +399,9 @@ static void fillCursor(JsonObjectConst d, UsageSnapshot &out) {
   }
   float forcedElapsed = -1;
   if (!d["c_elapsed"].isNull()) parseNumber(strVal(d["c_elapsed"]), forcedElapsed);
-  applyElapsed(out.primary, strVal(d["c_start"]), strVal(d["c_reset"]), 0, forcedElapsed);
-  applyElapsed(out.secondary, strVal(d["c_start"]), strVal(d["c_reset"]), 0, forcedElapsed);
-  applyElapsed(out.tertiary, strVal(d["c_start"]), strVal(d["c_reset"]), 0, forcedElapsed);
+  applyElapsed(out.primary, strVal(d["c_start"]), strVal(d["c_reset"]), 0, forcedElapsed, nowOv);
+  applyElapsed(out.secondary, strVal(d["c_start"]), strVal(d["c_reset"]), 0, forcedElapsed, nowOv);
+  applyElapsed(out.tertiary, strVal(d["c_start"]), strVal(d["c_reset"]), 0, forcedElapsed, nowOv);
   out.ok = out.primary.usedPercent >= 0 || out.secondary.usedPercent >= 0;
   out.status = out.ok ? "online (Home Assistant)" : "HA: Cursor sensors missing";
 }
@@ -397,16 +410,17 @@ static void fillCodex(JsonObjectConst d, UsageSnapshot &out) {
   out.provider = "Codex";
   out.plan = strVal(d["x_plan"]);
   if (!out.plan.length() || out.plan == "unknown") out.plan = "Plus";
+  const time_t nowOv = nowFromDoc(d);
   float five = -1, week = -1, credits = -1;
   parseNumber(strVal(d["x_5h"]), five);
   parseNumber(strVal(d["x_week"]), week);
   parseNumber(strVal(d["x_credits"]), credits);
   if (five > 100.5f) five = -1;
   if (week > 100.5f) week = -1;
-  setWindow(out.primary, "5-HOUR LIMIT", five, strVal(d["x_5h_r"]));
-  setWindow(out.secondary, "WEEKLY LIMIT", week, strVal(d["x_week_r"]));
-  applyElapsed(out.primary, "", strVal(d["x_5h_r"]), 5UL * 3600UL);
-  applyElapsed(out.secondary, "", strVal(d["x_week_r"]), 7UL * 86400UL);
+  setWindow(out.primary, "5-HOUR LIMIT", five, strVal(d["x_5h_r"]), nowOv);
+  setWindow(out.secondary, "WEEKLY LIMIT", week, strVal(d["x_week_r"]), nowOv);
+  applyElapsed(out.primary, "", strVal(d["x_5h_r"]), 5UL * 3600UL, -1, nowOv);
+  applyElapsed(out.secondary, "", strVal(d["x_week_r"]), 7UL * 86400UL, -1, nowOv);
   if (credits >= 0) out.credits = credits;
   applyPace(out.recent30m, strVal(d["x_pace"]));
   if (isTruthy(strVal(d["x_err"]))) {
@@ -421,6 +435,7 @@ static void fillCodex(JsonObjectConst d, UsageSnapshot &out) {
 static void fillClaude(JsonObjectConst d, UsageSnapshot &out) {
   out.provider = "Claude";
   out.plan = "PRO";
+  const time_t nowOv = nowFromDoc(d);
   float sess = -1, week = -1, weekAll = -1, credits = -1;
   parseNumber(strVal(d["l_sess"]), sess);
   parseNumber(strVal(d["l_week"]), week);
@@ -430,10 +445,10 @@ static void fillClaude(JsonObjectConst d, UsageSnapshot &out) {
   if (week > 100.5f) week = -1;
   if (weekAll > 100.5f) weekAll = -1;
   float weekly = week >= 0 ? week : weekAll;
-  setWindow(out.primary, "5-HOUR LIMIT", sess, strVal(d["l_sess_r"]));
-  setWindow(out.secondary, "WEEKLY LIMIT", weekly, strVal(d["l_week_r"]));
-  applyElapsed(out.primary, "", strVal(d["l_sess_r"]), 5UL * 3600UL);
-  applyElapsed(out.secondary, "", strVal(d["l_week_r"]), 7UL * 86400UL);
+  setWindow(out.primary, "5-HOUR LIMIT", sess, strVal(d["l_sess_r"]), nowOv);
+  setWindow(out.secondary, "WEEKLY LIMIT", weekly, strVal(d["l_week_r"]), nowOv);
+  applyElapsed(out.primary, "", strVal(d["l_sess_r"]), 5UL * 3600UL, -1, nowOv);
+  applyElapsed(out.secondary, "", strVal(d["l_week_r"]), 7UL * 86400UL, -1, nowOv);
   if (credits >= 0) out.credits = credits;
   applyPace(out.recent30m, strVal(d["l_pace"]));
   if (isTruthy(strVal(d["l_err"]))) {
