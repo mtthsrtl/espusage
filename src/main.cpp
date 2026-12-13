@@ -647,7 +647,19 @@ void loop(){
     const bool dueClaude = backoffDone(claudeFailBackoffUntilMs) &&
                            (claudeForced || !ClaudeProvider::cooldownRemainingMs()) &&
                            (claudeForced || !lastClaudeFetchMs || millis() - lastClaudeFetchMs > interval);
-    if (haUsageConfigured(config) && (dueCursor || dueCodex || dueClaude || forcedUsageMask)) {
+    // fromHASS: never fall back to Cursor/Codex/Claude HTTPS — that wedges the web UI.
+    const bool haMode = config.ha.enabled;
+    const bool usageDue = dueCursor || dueCodex || dueClaude || forcedUsageMask;
+    const bool bootGrace = millis() < 12000UL;
+    if (haMode && usageDue && !bootGrace && !haUsageConfigured(config)) {
+      if (config.cursor.enabled) { us.provider = "Cursor"; us.status = "HA token missing"; }
+      if (config.codex.enabled) { cs.provider = "Codex"; cs.status = "HA token missing"; }
+      if (config.claude.enabled) { ls.provider = "Claude"; ls.status = "HA token missing"; }
+      lastCursorFetchMs = lastCodexFetchMs = lastClaudeFetchMs = millis();
+      forcedUsageMask = 0;
+      paintUsageFromCache();
+      didUsageFetch = true;
+    } else if (haMode && haUsageConfigured(config) && usageDue && !bootGrace) {
       loopWatchTick("usage-hass");
       Serial.printf("[usage] Refreshing Home Assistant, heap=%u\n", (unsigned)ESP.getFreeHeap());
       if (config.cursor.enabled) us.status = "loading";
@@ -686,7 +698,7 @@ void loop(){
       paintUsageFromCache();
       haMqttPublish(us, cs, ls, buildDeviceMeta());
       didUsageFetch = true;
-    } else if (!haUsageConfigured(config) && (dueCursor || dueCodex || dueClaude)) {
+    } else if (!haMode && (dueCursor || dueCodex || dueClaude)) {
       auto afterProvider = [&]() {
         paintUsageFromCache();
         haMqttPublish(us, cs, ls, buildDeviceMeta());

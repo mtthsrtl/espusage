@@ -1041,6 +1041,22 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
    delay(500);
    ESP.restart();
  });
+ server.on("/api/ha/session",HTTP_POST,[]{
+   if(!cfg){server.send(500,"application/json","{\"ok\":false,\"error\":\"config unavailable\"}");return;}
+   if(!isPrivateLanClient() && !authorizeSensitiveApi()) return;
+   String url=server.arg("ha_url"); url.trim();
+   String tok=server.arg("ha_tok"); tok.trim();
+   if(url.length()){
+     while(url.endsWith("/")) url.remove(url.length()-1);
+     cfg->ha.url=url;
+   }
+   if(tok.length()) cfg->ha.token=tok;
+   cfg->ha.enabled=true;
+   if(!saveConfig(*cfg)){server.send(500,"application/json","{\"ok\":false,\"error\":\"could not save HA session\"}");return;}
+   Serial.printf("[ha][nvs] Saved url=%s token=%s\n", cfg->ha.url.c_str(), cfg->ha.token.length()?"stored":"missing");
+   if(requestUsageRefresh) requestUsageRefresh();
+   server.send(200,"application/json","{\"ok\":true}");
+ });
  server.on("/api/bambu/session",HTTP_POST,[]{
    // Trusted LAN helper: push a cloud session obtained on a PC (Cloudflare often blocks ESP login).
    if(!cfg){server.send(500,"application/json","{\"ok\":false,\"error\":\"config unavailable\"}");return;}
