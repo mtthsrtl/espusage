@@ -640,17 +640,18 @@ void loop(){
                            ((forcedUsageMask & 0x1) || !lastCursorFetchMs || millis() - lastCursorFetchMs > interval);
     const bool dueCodex = backoffDone(codexFailBackoffUntilMs) &&
                           ((forcedUsageMask & 0x2) || !lastCodexFetchMs || millis() - lastCodexFetchMs > interval);
+    // fromHASS: never fall back to Cursor/Codex/Claude HTTPS — that wedges the web UI.
+    const bool haMode = config.ha.enabled;
+    const bool bootGrace = millis() < 12000UL;
     // ClaudeProvider enforces a 10‑min min-interval (and longer 429 backoff).
     // Don't call fetch just to get a soft "deferred" that used to paint as 429 COOLDOWN.
+    // Only clear once we actually fetch — calling this every loop while forcedUsageMask
+    // is held (boot grace / HA path) floods Serial and wedges HTTP.
     const bool claudeForced = (forcedUsageMask & 0x4) != 0;
-    if (claudeForced) ClaudeProvider::clearCooldown();
     const bool dueClaude = backoffDone(claudeFailBackoffUntilMs) &&
                            (claudeForced || !ClaudeProvider::cooldownRemainingMs()) &&
                            (claudeForced || !lastClaudeFetchMs || millis() - lastClaudeFetchMs > interval);
-    // fromHASS: never fall back to Cursor/Codex/Claude HTTPS — that wedges the web UI.
-    const bool haMode = config.ha.enabled;
     const bool usageDue = dueCursor || dueCodex || dueClaude || forcedUsageMask;
-    const bool bootGrace = millis() < 12000UL;
     if (haMode && usageDue && !bootGrace && !haUsageConfigured(config)) {
       if (config.cursor.enabled) { us.provider = "Cursor"; us.status = "HA token missing"; }
       if (config.codex.enabled) { cs.provider = "Codex"; cs.status = "HA token missing"; }
@@ -765,6 +766,7 @@ void loop(){
           ls.status = "loading";
           paintUsageFromCache();
           loopWatchPump();
+          if (claudeForced) ClaudeProvider::clearCooldown();
           UsageSnapshot freshClaude = claude.fetch(config.claude, config.verifyTls);
           if (freshClaude.ok) {
             freshClaude.receivedAtMs = millis();
