@@ -19,6 +19,7 @@
 #include "providers/HttpJson.h"
 #include "LoopWatch.h"
 #include "UsageCache.h"
+#include "providers/HaUsage.h"
 
 // HTTPS + ArduinoJson need more than the default 8 KB loop stack; overflows
 // were rebooting the panel every refresh cycle (~2 minutes).
@@ -557,6 +558,7 @@ void setup(){
   Serial.printf("[config][nvs] Shelly AMS: enabled=%s, id=%s, server=%s\n",config.shelly.enabled?"yes":"no",config.shelly.deviceId.c_str(),config.shelly.server.c_str());
   Serial.printf("[config][nvs] Shelly Power: enabled=%s, a1=%s, dry=%s, poll=%us\n",config.power.enabled?"yes":"no",config.power.printerHost.c_str(),config.power.dryerHost.c_str(),config.power.pollSeconds);
   Serial.printf("[config][nvs] MQTT: enabled=%s, host=%s, port=%u\n",config.mqtt.enabled?"yes":"no",config.mqtt.host.c_str(),config.mqtt.port);
+  Serial.printf("[config][nvs] HA usage: enabled=%s, url=%s, token=%s\n",config.ha.enabled?"yes":"no",config.ha.url.c_str(),config.ha.token.length()?"stored":"missing");
   Serial.printf("[config][nvs] Display off time: %s, %02u:%02u-%02u:%02u Europe/Berlin\n",config.displayOffEnabled?"enabled":"disabled",config.displayOffFromMinutes/60,config.displayOffFromMinutes%60,config.displayOffUntilMinutes/60,config.displayOffUntilMinutes%60);
   Serial.printf("[config][nvs] refresh=%umin, auto_reboot=%s/%uh\n",config.refreshMinutes,config.automaticRebootEnabled?"on":"off",config.automaticRebootHours);
   bool connected=connectWifi();
@@ -645,7 +647,46 @@ void loop(){
     const bool dueClaude = backoffDone(claudeFailBackoffUntilMs) &&
                            (claudeForced || !ClaudeProvider::cooldownRemainingMs()) &&
                            (claudeForced || !lastClaudeFetchMs || millis() - lastClaudeFetchMs > interval);
-    if (dueCursor || dueCodex || dueClaude) {
+    if (haUsageConfigured(config) && (dueCursor || dueCodex || dueClaude || forcedUsageMask)) {
+      loopWatchTick("usage-hass");
+      Serial.printf("[usage] Refreshing Home Assistant, heap=%u\n", (unsigned)ESP.getFreeHeap());
+      if (config.cursor.enabled) us.status = "loading";
+      if (config.codex.enabled) cs.status = "loading";
+      if (config.claude.enabled) ls.status = "loading";
+      paintUsageFromCache();
+      loopWatchPump();
+      UsageSnapshot freshCursor, freshCodex, freshClaude;
+      String haErr;
+      bool any = haUsageFetchAll(config, freshCursor, freshCodex, freshClaude, haErr);
+      auto applyHa = [](UsageSnapshot &cached, UsageSnapshot &fresh, bool enabled, char cacheKey) {
+        if (!enabled) {
+          cached = UsageSnapshot();
+          cached.provider = fresh.provider;
+          cached.status = "disabled";
+          return;
+        }
+        if (fresh.ok) {
+          cached = fresh;
+          usageCacheSaveProvider(cacheKey, cached);
+        } else if (cached.ok) {
+          keepLastSnapshot(cached, fresh.status.length() ? fresh.status : "HA fetch failed");
+        } else cached = fresh;
+      };
+      applyHa(us, freshCursor, config.cursor.enabled, 'c');
+      applyHa(cs, freshCodex, config.codex.enabled, 'x');
+      applyHa(ls, freshClaude, config.claude.enabled, 'l');
+      if (!any && haErr.length()) {
+        Serial.printf("[usage][hass] %s\n", haErr.c_str());
+        if (config.cursor.enabled && !us.ok) us.status = haErr;
+        if (config.codex.enabled && !cs.ok) cs.status = haErr;
+        if (config.claude.enabled && !ls.ok) ls.status = haErr;
+      }
+      lastCursorFetchMs = lastCodexFetchMs = lastClaudeFetchMs = millis();
+      forcedUsageMask = 0;
+      paintUsageFromCache();
+      haMqttPublish(us, cs, ls, buildDeviceMeta());
+      didUsageFetch = true;
+    } else if (!haUsageConfigured(config) && (dueCursor || dueCodex || dueClaude)) {
       auto afterProvider = [&]() {
         paintUsageFromCache();
         haMqttPublish(us, cs, ls, buildDeviceMeta());

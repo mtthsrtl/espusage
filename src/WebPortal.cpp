@@ -419,6 +419,16 @@ ready · usage_age_ms · version · hostname · ip</pre>
 <form method=post action=/api/config>
 <div class=settings-grid>
 
+<section class="panel panel-general"><span class=chip>Home Assistant</span><h2>LLMUsage aus Home Assistant</h2>
+<p class=lead>Branch <code>fromHASS</code>: Cursor, Codex und Claude kommen als Sensoren von HA — keine direkten Provider-APIs. Long-Lived Token in HA unter Profil → Sicherheit.</p>
+<label class=check><input type=checkbox name=ha_on checked> Usage über Home Assistant</label>
+<label>Home-Assistant-URL</label>
+<input name=ha_url value="http://192.168.178.110:8123" autocomplete=off placeholder="http://192.168.178.110:8123">
+<label>Long-Lived Access Token</label>
+<input class=secret name=ha_tok autocomplete=off spellcheck=false>
+<p class=hint>Sensoren: <code>sensor.cursor_usage_*</code>, <code>sensor.openai_usage_matthias_ertl_gmail_com_plus_*</code>, <code>sensor.claude_usage_matthias_pro_*</code>. Provider-Tokens unten nur als Fallback, wenn HA aus ist.</p>
+</section>
+
 <section class="panel panel-general"><span class=chip>AI · Codex</span><h2>Codex (ChatGPT)</h2>
 <p class=lead>Zeigt 5-Stunden- und Wochenlimit. Token kommt von deinem PC und läuft ab — bei Auth-Fehlern erneut syncen.</p>
 <label class=check><input type=checkbox name=codex_on> Codex aktiv</label>
@@ -616,9 +626,11 @@ function claudeGoogleLogin(){window.open('https://claude.ai/code','claude_login'
 async function loadUsage(){try{let r=await fetch('/api/usage'),u=await r.json();if(u.ready){renderCursor(u.cursor);renderCodex(u.codex);renderClaude(u.claude||{})}}catch(e){q('#cursorMain').textContent=q('#codexMain').textContent=q('#claudeMain').textContent='Nicht erreichbar'}}
 const hx=n=>'0x'+Number(n||0).toString(16).toUpperCase().padStart(2,'0');
 async function loadTouch(){try{let r=await fetch('/api/touch',{cache:'no-store'}),t=await r.json(),working=t.point_frames>0||t.tap_events>0;q('#touchMain').textContent=t.status;q('#touchMain').className='usage-main '+(working?'ok':'bad');q('#touchDetail').textContent=`Controller: ${t.controller}${t.address?' @ '+hx(t.address):''}\nI2C: SDA ${t.sda}, SCL ${t.scl} | Geräte: ${t.bus_devices}\nDisplay: 480×480\nLVGL callbacks: ${t.callback_calls} | Fallback: ${t.fallback_reads} | Polls: ${t.polls}\nGesten down/up/tap/toggle: ${t.down_events}/${t.up_events}/${t.tap_events}/${t.toggle_events}\nLetztes Event: ${t.last_event} @ ${t.last_event_ms} ms\nAnsicht: ${t.remaining_view?'Rest':'Verbrauch'} | Screen-Toggle zählt unter toggle`;}catch(e){q('#touchMain').textContent='Touch-Diagnose nicht verfügbar';q('#touchMain').className='usage-main bad'}}
-fetch('/api/status').then(r=>r.json()).then(s=>{if(s.setup_mode){document.body.classList.add('setup');q('#intro').textContent='Setup-Modus: WLAN wählen, dann speichern.';}else if(s.ssid){q('#manual').value=s.ssid}q('[name=codex_on]').checked=!!s.codex_configured;q('[name=codex_credits_fallback]').checked=!!s.codex_credits_fallback;q('[name=cursor_on]').checked=!!s.cursor_configured;q('[name=claude_on]').checked=!!s.claude_configured;q('[name=codex_url]').value=s.codex_endpoint||'';q('[name=cursor_url]').value=s.cursor_endpoint||'https://cursor.com/api/usage-summary';q('[name=bambu_on]').checked=!!s.bambu_configured;q('[name=bambu_mode]').value=s.bambu_mode||'cloud';q('[name=bambu_region]').value=s.bambu_region||'global';q('[name=bambu_serial]').value=s.bambu_serial||'';q('[name=bambu_host]').value=s.bambu_host||'';q('[name=bambu_acct]').value=s.bambu_account||'';q('[name=shelly_on]').checked=!!s.shelly_enabled;q('[name=shelly_srv]').value=s.shelly_server||'';q('[name=shelly_id]').value=s.shelly_id||'XB137192906598743';q('[name=shelly_mac]').value=s.shelly_mac||'7c:c6:b6:76:a9:57';q('[name=shelly_ok]').value=s.shelly_ok_max||32;q('[name=shelly_good]').value=s.shelly_good_max||40;q('[name=shelly_warn]').value=s.shelly_warn_max||45;q('[name=shelly_poll]').value=s.shelly_poll_seconds||60;q('[name=power_on]').checked=s.power_enabled!==false;q('[name=power_a1_ip]').value=s.power_a1_ip||'192.168.178.27';q('[name=power_a1_id]').value=s.power_a1_id||'e465b8b149b4';q('[name=power_dry_ip]').value=s.power_dry_ip||'192.168.178.197';q('[name=power_dry_id]').value=s.power_dry_id||'d0cf13c7fdc8';q('[name=power_poll]').value=s.power_poll_seconds||15;q('[name=power_ch]').value=s.power_channel||0;q('[name=mqtt_on]').checked=!!s.mqtt_enabled;q('[name=mqtt_disc]').checked=s.mqtt_discovery!==false;q('[name=mqtt_host]').value=s.mqtt_host||'';q('[name=mqtt_port]').value=s.mqtt_port||1883;q('[name=mqtt_prefix]').value=s.mqtt_prefix||'espusage';q('[name=mqtt_user]').value=s.mqtt_user||'';q('[name=display_style]').value=s.display_style||'panels';q('[name=display_mode]').value=s.display_mode||'used';q('[name=pace_indicator_color]').value=s.pace_indicator_color||'#FFFFFF';q('[name=pace_indicator_glow_color]').value=s.pace_indicator_glow_color||s.pace_indicator_color||'#FFFFFF';q('[name=pace_indicator_glow]').checked=!!s.pace_indicator_glow;q('[name=display_off_enabled]').checked=!!s.display_off_enabled;q('[name=display_off_from]').value=s.display_off_from||'22:00';q('[name=display_off_until]').value=s.display_off_until||'07:00';q('[name=automatic_reboot_enabled]').checked=!!s.automatic_reboot_enabled;q('[name=automatic_reboot_hours]').value=s.automatic_reboot_hours||2;q('[name=host]').value=s.hostname||'espusage';q('[name=bright]').value=s.brightness||85;q('[name=refresh]').value=s.refresh_minutes||5;q('[name=overpace_color]').value=s.overpace_color||'#DDF542';q('[name=warning_color]').value=s.warning_color||'#F0A020';q('[name=warning]').value=s.warning_percent||70;q('[name=critical]').value=s.critical_percent||90;q('[name=background_color]').value=s.background_color||'#000000';
+fetch('/api/status').then(r=>r.json()).then(s=>{if(s.setup_mode){document.body.classList.add('setup');q('#intro').textContent='Setup-Modus: WLAN wählen, dann speichern.';}else if(s.ssid){q('#manual').value=s.ssid}q('[name=ha_on]')&&(q('[name=ha_on]').checked=s.ha_enabled!==false);q('[name=ha_url]')&&(q('[name=ha_url]').value=s.ha_url||'http://192.168.178.110:8123');
+q('[name=codex_on]').checked=!!s.codex_configured;q('[name=codex_credits_fallback]').checked=!!s.codex_credits_fallback;q('[name=cursor_on]').checked=!!s.cursor_configured;q('[name=claude_on]').checked=!!s.claude_configured;q('[name=codex_url]').value=s.codex_endpoint||'';q('[name=cursor_url]').value=s.cursor_endpoint||'https://cursor.com/api/usage-summary';q('[name=bambu_on]').checked=!!s.bambu_configured;q('[name=bambu_mode]').value=s.bambu_mode||'cloud';q('[name=bambu_region]').value=s.bambu_region||'global';q('[name=bambu_serial]').value=s.bambu_serial||'';q('[name=bambu_host]').value=s.bambu_host||'';q('[name=bambu_acct]').value=s.bambu_account||'';q('[name=shelly_on]').checked=!!s.shelly_enabled;q('[name=shelly_srv]').value=s.shelly_server||'';q('[name=shelly_id]').value=s.shelly_id||'XB137192906598743';q('[name=shelly_mac]').value=s.shelly_mac||'7c:c6:b6:76:a9:57';q('[name=shelly_ok]').value=s.shelly_ok_max||32;q('[name=shelly_good]').value=s.shelly_good_max||40;q('[name=shelly_warn]').value=s.shelly_warn_max||45;q('[name=shelly_poll]').value=s.shelly_poll_seconds||60;q('[name=power_on]').checked=s.power_enabled!==false;q('[name=power_a1_ip]').value=s.power_a1_ip||'192.168.178.27';q('[name=power_a1_id]').value=s.power_a1_id||'e465b8b149b4';q('[name=power_dry_ip]').value=s.power_dry_ip||'192.168.178.197';q('[name=power_dry_id]').value=s.power_dry_id||'d0cf13c7fdc8';q('[name=power_poll]').value=s.power_poll_seconds||15;q('[name=power_ch]').value=s.power_channel||0;q('[name=mqtt_on]').checked=!!s.mqtt_enabled;q('[name=mqtt_disc]').checked=s.mqtt_discovery!==false;q('[name=mqtt_host]').value=s.mqtt_host||'';q('[name=mqtt_port]').value=s.mqtt_port||1883;q('[name=mqtt_prefix]').value=s.mqtt_prefix||'espusage';q('[name=mqtt_user]').value=s.mqtt_user||'';q('[name=display_style]').value=s.display_style||'panels';q('[name=display_mode]').value=s.display_mode||'used';q('[name=pace_indicator_color]').value=s.pace_indicator_color||'#FFFFFF';q('[name=pace_indicator_glow_color]').value=s.pace_indicator_glow_color||s.pace_indicator_color||'#FFFFFF';q('[name=pace_indicator_glow]').checked=!!s.pace_indicator_glow;q('[name=display_off_enabled]').checked=!!s.display_off_enabled;q('[name=display_off_from]').value=s.display_off_from||'22:00';q('[name=display_off_until]').value=s.display_off_until||'07:00';q('[name=automatic_reboot_enabled]').checked=!!s.automatic_reboot_enabled;q('[name=automatic_reboot_hours]').value=s.automatic_reboot_hours||2;q('[name=host]').value=s.hostname||'espusage';q('[name=bright]').value=s.brightness||85;q('[name=refresh]').value=s.refresh_minutes||5;q('[name=overpace_color]').value=s.overpace_color||'#DDF542';q('[name=warning_color]').value=s.warning_color||'#F0A020';q('[name=warning]').value=s.warning_percent||70;q('[name=critical]').value=s.critical_percent||90;q('[name=background_color]').value=s.background_color||'#000000';
 const setVal=(n,v)=>{const el=q(n);if(el&&v!=null)el.value=v};
 if(s.secrets_visible){
+  setVal('[name=ha_tok]',s.ha_token);
   setVal('[name=codex_tok]',s.codex_token);setVal('[name=codex_acct]',s.codex_account);setVal('[name=token_api_key]',s.token_api_key);
   setVal('[name=cursor_tok]',s.cursor_token);setVal('[name=claude_tok]',s.claude_token);setVal('[name=claude_acct]',s.claude_org);
   setVal('[name=bambu_pw]',s.bambu_password);setVal('[name=bambu_code]',s.bambu_code);setVal('[name=bambu_token]',s.bambu_token);
@@ -794,6 +806,7 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
      d["reset_reason"]=name;
      d["reset_reason_code"]=(int)rr;
    }
+   d["ha_enabled"]=cfg->ha.enabled; d["ha_url"]=cfg->ha.url; d["ha_token_stored"]=cfg->ha.token.length()>0; d["ha_configured"]=cfg->ha.enabled&&cfg->ha.url.length()>0&&cfg->ha.token.length()>8;
    d["codex_configured"]=cfg->codex.enabled; d["codex_token_stored"]=cfg->codex.token.length()>0; d["codex_endpoint"]=cfg->codex.endpoint;
    d["codex_credits_fallback"]=cfg->codexCreditsFallback;
    d["token_api_configured"]=cfg->tokenApiKey.length()>=12;
@@ -809,6 +822,7 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
    // Homelab: show stored secrets in the LAN web UI (no external exposure).
    d["secrets_visible"]=isPrivateLanClient();
    if(isPrivateLanClient()){
+     d["ha_token"]=cfg->ha.token;
      d["codex_token"]=cfg->codex.token;
      d["codex_account"]=cfg->codex.accountId;
      d["token_api_key"]=cfg->tokenApiKey;
@@ -1217,7 +1231,13 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
  server.on("/api/wifi",HTTP_POST,[]{String ssid=server.arg("ssid"),password=server.arg("password");if(!saveWifiConfig(*cfg,ssid,password)){server.send(400,"text/plain","Invalid WiFi data or NVS write failed.");return;}Serial.printf("[wifi][nvs] Saved credentials for SSID '%s'; restarting\n",cfg->wifiSsid.c_str());restartAfterResponse("WiFi saved. Restarting...");});
  server.on("/api/wifi",HTTP_DELETE,[]{if(!eraseWifiConfig(*cfg)){server.send(500,"text/plain","Could not clear WiFi configuration.");return;}Serial.println("[wifi][nvs] WiFi credentials deleted; restarting into setup mode");restartAfterResponse("WiFi configuration deleted. Restarting...");});
  server.on("/api/config",HTTP_POST,[]{
-   cfg->hostname=server.arg("host"); cfg->codex.enabled=server.hasArg("codex_on"); cfg->codex.endpoint=server.arg("codex_url");
+   cfg->hostname=server.arg("host");
+   cfg->ha.enabled=server.hasArg("ha_on");
+   cfg->ha.url=server.arg("ha_url"); cfg->ha.url.trim();
+   while(cfg->ha.url.endsWith("/"))cfg->ha.url.remove(cfg->ha.url.length()-1);
+   if(!cfg->ha.url.length())cfg->ha.url="http://192.168.178.110:8123";
+   String haTok=server.arg("ha_tok"); haTok.trim(); if(haTok.length())cfg->ha.token=haTok;
+   cfg->codex.enabled=server.hasArg("codex_on"); cfg->codex.endpoint=server.arg("codex_url");
    cfg->codexCreditsFallback=server.hasArg("codex_credits_fallback");
    String tokenApiKey=server.arg("token_api_key");tokenApiKey.trim();if(tokenApiKey.length()>=12)cfg->tokenApiKey=tokenApiKey;
    String codexToken=server.arg("codex_tok"); codexToken.trim(); if(codexToken.startsWith("Bearer "))codexToken.remove(0,7); if(codexToken.length())cfg->codex.token=codexToken;
@@ -1286,6 +1306,7 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
    parseHtmlColor(server.arg("pace_indicator_color"),cfg->paceIndicatorColor);
    parseHtmlColor(server.arg("pace_indicator_glow_color"),cfg->paceIndicatorGlowColor);
    cfg->paceIndicatorGlow=server.hasArg("pace_indicator_glow");
+   Serial.printf("[config][nvs] Saving HA usage: enabled=%s, url=%s, token=%s\n",cfg->ha.enabled?"yes":"no",cfg->ha.url.c_str(),cfg->ha.token.length()?"stored":"missing");
    Serial.printf("[config][nvs] Saving Cursor: enabled=%s, token=%s\n",cfg->cursor.enabled?"yes":"no",cfg->cursor.token.length()?"stored":"missing");
    Serial.printf("[config][nvs] Saving Codex: enabled=%s, access_token=%s, account_id=%s\n",cfg->codex.enabled?"yes":"no",cfg->codex.token.length()?"stored":"missing",cfg->codex.accountId.length()?"stored":"missing");
    Serial.printf("[config][nvs] Saving Claude: enabled=%s, session=%s, org=%s\n",cfg->claude.enabled?"yes":"no",cfg->claude.token.length()?"stored":"missing",cfg->claude.accountId.length()?"stored":"missing");

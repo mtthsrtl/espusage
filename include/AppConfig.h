@@ -23,6 +23,12 @@ struct BambuConfig {
   String cloudToken;   // cached access token (from login)
 };
 
+struct HaUsageConfig {
+  bool enabled = true;
+  String url = "http://192.168.178.110:8123";
+  String token;
+};
+
 struct MqttConfig {
   bool enabled = false;
   bool discovery = true;
@@ -66,6 +72,7 @@ struct AppConfig {
   ProviderConfig claude;
   String claudePlan;  // cached PRO/MAX badge across reboots
   BambuConfig bambu;
+  HaUsageConfig ha;
   MqttConfig mqtt;
   ShellyConfig shelly;
   ShellyPowerConfig power;

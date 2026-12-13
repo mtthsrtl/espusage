@@ -36,6 +36,7 @@ static const char *requestLabel(const String &url) {
   if (url.indexOf("claude.ai") >= 0 || url.indexOf("api.anthropic.com") >= 0 || url.indexOf("platform.claude.com") >= 0)
     return "claude";
   if (url.indexOf("cursor.com") >= 0 || url.indexOf("cursor.sh") >= 0) return "cursor";
+  if (url.indexOf(":8123") >= 0 || url.indexOf("homeassistant") >= 0) return "hass";
   return "adapter";
 }
 
@@ -51,7 +52,7 @@ static bool isHardTransportFail(int code) {
          code == HTTPC_ERROR_NOT_CONNECTED || code == HTTPC_ERROR_TOO_LESS_RAM;
 }
 
-static HttpDiagEntry httpDiagSlots[4];
+static HttpDiagEntry httpDiagSlots[5];
 
 static HttpDiagEntry *httpDiagSlot(const char *label) {
   for (HttpDiagEntry &slot : httpDiagSlots) {

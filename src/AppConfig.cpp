@@ -67,6 +67,10 @@ bool loadConfig(AppConfig &c) {
   c.bambu.verifyCode = prefs.getString("bambu_vcode", "");
   c.bambu.userId = prefs.getString("bambu_user", "");
   c.bambu.cloudToken = prefs.getString("bambu_token", "");
+  c.ha.enabled = prefs.getBool("ha_on", true);
+  c.ha.url = prefs.getString("ha_url", "http://192.168.178.110:8123");
+  if (!c.ha.url.length()) c.ha.url = "http://192.168.178.110:8123";
+  c.ha.token = prefs.getString("ha_tok", "");
   c.mqtt.enabled = prefs.getBool("mqtt_on", false);
   c.mqtt.discovery = prefs.getBool("mqtt_disc", true);
   c.mqtt.port = prefs.getUShort("mqtt_port", 1883);
@@ -155,6 +159,9 @@ bool saveConfig(const AppConfig &c) {
   prefs.putString("bambu_vcode", c.bambu.verifyCode);
   prefs.putString("bambu_user", c.bambu.userId);
   prefs.putString("bambu_token", c.bambu.cloudToken);
+  prefs.putBool("ha_on", c.ha.enabled);
+  prefs.putString("ha_url", c.ha.url.length() ? c.ha.url : "http://192.168.178.110:8123");
+  prefs.putString("ha_tok", c.ha.token);
   prefs.putBool("mqtt_on", c.mqtt.enabled);
   prefs.putBool("mqtt_disc", c.mqtt.discovery);
   prefs.putUShort("mqtt_port", c.mqtt.port ? c.mqtt.port : 1883);

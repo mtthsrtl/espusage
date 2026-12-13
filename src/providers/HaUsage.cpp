@@ -1,0 +1,322 @@
+#include "providers/HaUsage.h"
+#include "providers/HttpJson.h"
+#include "LoopWatch.h"
+#include <HTTPClient.h>
+#include <WiFiClient.h>
+#include <WiFiClientSecure.h>
+#include <math.h>
+#include <time.h>
+
+static String trimSlash(String url) {
+  url.trim();
+  while (url.endsWith("/")) url.remove(url.length() - 1);
+  return url;
+}
+
+bool haUsageConfigured(const AppConfig &cfg) {
+  return cfg.ha.enabled && cfg.ha.url.length() > 0 && cfg.ha.token.length() > 8;
+}
+
+static bool parseNumber(const String &raw, float &out) {
+  String s = raw;
+  s.trim();
+  s.replace("%", "");
+  s.replace(",", ".");
+  if (!s.length() || s == "unknown" || s == "unavailable" || s == "none" || s == "None") return false;
+  char *end = nullptr;
+  float v = strtof(s.c_str(), &end);
+  if (end == s.c_str()) return false;
+  if (!isfinite(v)) return false;
+  out = v;
+  return true;
+}
+
+static bool isTruthy(const String &raw) {
+  String s = raw;
+  s.trim();
+  s.toLowerCase();
+  return s == "on" || s == "true" || s == "1" || s == "yes";
+}
+
+static String prettyReset(const String &raw) {
+  String s = raw;
+  s.trim();
+  if (!s.length() || s == "unknown" || s == "unavailable" || s == "none") return "";
+  // ISO-ish: 2026-12-13T18:04:00+01:00 or 2026-12-13 18:04:00
+  int tPos = s.indexOf('T');
+  if (tPos < 0) tPos = s.indexOf(' ');
+  if (tPos > 0 && s.length() >= tPos + 6) {
+    String date = s.substring(0, tPos);
+    String hm = s.substring(tPos + 1, tPos + 6);
+    int y = 0, mo = 0, d = 0;
+    if (date.length() >= 10) {
+      y = date.substring(0, 4).toInt();
+      mo = date.substring(5, 7).toInt();
+      d = date.substring(8, 10).toInt();
+    }
+    time_t now = time(nullptr);
+    if (y > 0 && now > 1700000000) {
+      struct tm nowTm = {};
+      localtime_r(&now, &nowTm);
+      if (nowTm.tm_mday == d && (nowTm.tm_mon + 1) == mo && (nowTm.tm_year + 1900) == y)
+        return "reset " + hm;
+      char buf[24];
+      snprintf(buf, sizeof(buf), "reset %02d.%02d. %s", d, mo, hm.c_str());
+      return String(buf);
+    }
+    return "reset " + hm;
+  }
+  if (s.length() > 28) return s.substring(0, 28);
+  return s;
+}
+
+static float usedFromPair(const String &usedRaw, const String &remainRaw) {
+  float used = -1, remain = -1;
+  bool hasUsed = parseNumber(usedRaw, used);
+  bool hasRemain = parseNumber(remainRaw, remain);
+  if (hasUsed && used >= 0 && used <= 100.5f) return constrain(used, 0.0f, 100.0f);
+  if (hasRemain && remain >= 0 && remain <= 100.5f) return constrain(100.0f - remain, 0.0f, 100.0f);
+  if (hasUsed && hasRemain && (used + remain) > 0.01f)
+    return constrain(100.0f * used / (used + remain), 0.0f, 100.0f);
+  if (hasUsed) return used;
+  return -1;
+}
+
+static void setWindow(UsageWindow &w, const char *label, float used, const String &resetRaw) {
+  w.label = label;
+  w.usedPercent = used;
+  w.resetText = prettyReset(resetRaw);
+}
+
+static void applyPace(RecentUsage30m &recent, const String &paceRaw) {
+  float pace = 0;
+  if (!parseNumber(paceRaw, pace)) return;
+  recent.available = true;
+  recent.ready = true;
+  recent.deltaPercent = pace;
+  recent.status = "home assistant";
+}
+
+static String strVal(JsonVariantConst v) {
+  if (v.isNull()) return "";
+  if (v.is<const char *>()) return String(v.as<const char *>());
+  if (v.is<float>() || v.is<double>()) return String(v.as<float>(), 4);
+  if (v.is<bool>()) return v.as<bool>() ? "true" : "false";
+  if (v.is<int>() || v.is<long>() || v.is<unsigned>()) return String((long)v.as<long>());
+  return String((const char *)(v.as<const char *>() ? v.as<const char *>() : ""));
+}
+
+static bool haRequestTemplate(const AppConfig &cfg, JsonDocument &out, String &error) {
+  String base = trimSlash(cfg.ha.url);
+  String url = base + "/api/template";
+  const bool tls = url.startsWith("https://");
+  if (!tls && !url.startsWith("http://")) {
+    error = "HA URL must start with http:// or https://";
+    return false;
+  }
+
+  // Compact keys → HA entity_id. One template avoids 40 sequential GETs.
+  static const char *kTemplate =
+      "{{ {"
+      "\"c_models_u\":states('sensor.cursor_usage_cursor_models_verbraucht'),"
+      "\"c_models_r\":states('sensor.cursor_usage_cursor_models_verbleibend'),"
+      "\"c_other_u\":states('sensor.cursor_usage_other_models_verbraucht'),"
+      "\"c_other_r\":states('sensor.cursor_usage_other_models_verbleibend'),"
+      "\"c_od_u\":states('sensor.cursor_usage_on_demand_verbraucht_rohwert_einheit_ungeprueft'),"
+      "\"c_od_r\":states('sensor.cursor_usage_on_demand_verbleibend_rohwert_einheit_ungeprueft'),"
+      "\"c_od_l\":states('sensor.cursor_usage_on_demand_limit_rohwert_einheit_ungeprueft'),"
+      "\"c_plan\":states('sensor.cursor_usage_tarif'),"
+      "\"c_reset\":states('sensor.cursor_usage_abrechnungsende'),"
+      "\"x_5h\":states('sensor.openai_usage_matthias_ertl_gmail_com_plus_5_hour_usage'),"
+      "\"x_5h_r\":states('sensor.openai_usage_matthias_ertl_gmail_com_plus_5_hour_usage_reset_time'),"
+      "\"x_week\":states('sensor.openai_usage_matthias_ertl_gmail_com_plus_weekly_usage'),"
+      "\"x_week_r\":states('sensor.openai_usage_matthias_ertl_gmail_com_plus_weekly_usage_reset_time'),"
+      "\"x_credits\":states('sensor.openai_usage_matthias_ertl_gmail_com_plus_credit_balance'),"
+      "\"x_plan\":states('sensor.openai_usage_matthias_ertl_gmail_com_plus_plan_type'),"
+      "\"x_pace\":states('sensor.openai_usage_matthias_ertl_gmail_com_plus_week_usage_pace'),"
+      "\"x_err\":states('sensor.openai_usage_matthias_ertl_gmail_com_plus_api_error'),"
+      "\"l_sess\":states('sensor.claude_usage_matthias_pro_session_usage'),"
+      "\"l_sess_r\":states('sensor.claude_usage_matthias_pro_session_reset_time'),"
+      "\"l_week\":states('sensor.claude_usage_matthias_pro_week_usage'),"
+      "\"l_week_all\":states('sensor.claude_usage_matthias_pro_weekly_all_models_limit_usage'),"
+      "\"l_week_r\":states('sensor.claude_usage_matthias_pro_weekly_reset_time'),"
+      "\"l_credits\":states('sensor.claude_usage_matthias_pro_extra_usage_credits'),"
+      "\"l_pace\":states('sensor.claude_usage_matthias_pro_week_usage_pace'),"
+      "\"l_err\":states('sensor.claude_usage_matthias_pro_api_error')"
+      "} }}";
+
+  String body;
+  {
+    JsonDocument req;
+    req["template"] = kTemplate;
+    serializeJson(req, body);
+  }
+
+  loopWatchPump();
+  HTTPClient http;
+  WiFiClient *plain = nullptr;
+  WiFiClientSecure *secure = nullptr;
+  bool begun = false;
+  if (tls) {
+    secure = new WiFiClientSecure();
+    if (!secure) { error = "TLS client alloc failed"; return false; }
+    secure->setInsecure();
+    secure->setHandshakeTimeout(6);
+    secure->setTimeout(8);
+    begun = http.begin(*secure, url);
+  } else {
+    plain = new WiFiClient();
+    if (!plain) { error = "HTTP client alloc failed"; return false; }
+    plain->setTimeout(8);
+    begun = http.begin(*plain, url);
+  }
+  if (!begun) {
+    error = "HA connection setup failed";
+    httpDiagRecord("hass", -101, error);
+    delete plain; delete secure;
+    return false;
+  }
+  http.setConnectTimeout(4000);
+  http.setTimeout(8000);
+  http.setReuse(false);
+  http.addHeader("Authorization", "Bearer " + cfg.ha.token);
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("Accept", "application/json, text/plain");
+  http.addHeader("Connection", "close");
+  int code = http.POST(body);
+  loopWatchPump();
+  if (code < 0) {
+    error = "HA transport " + String(code) + ": " + HTTPClient::errorToString(code);
+    httpDiagRecord("hass", code, error);
+    http.end();
+    if (plain) { plain->stop(); delete plain; }
+    if (secure) { secure->stop(); delete secure; }
+    return false;
+  }
+  if (code < 200 || code >= 300) {
+    error = "HA HTTP " + String(code);
+    httpDiagRecord("hass", code, error);
+    http.end();
+    if (plain) { plain->stop(); delete plain; }
+    if (secure) { secure->stop(); delete secure; }
+    return false;
+  }
+  String payload = http.getString();
+  http.end();
+  if (plain) { plain->stop(); delete plain; }
+  if (secure) { secure->stop(); delete secure; }
+  payload.trim();
+  if (!payload.length()) {
+    error = "HA empty body";
+    httpDiagRecord("hass", code, error);
+    return false;
+  }
+  out.clear();
+  DeserializationError parse = deserializeJson(out, payload);
+  if (parse && payload.startsWith("\"")) {
+    // HA sometimes JSON-encodes the template result as a string.
+    JsonDocument wrapped;
+    if (!deserializeJson(wrapped, payload) && wrapped.is<const char *>()) {
+      parse = deserializeJson(out, wrapped.as<const char *>());
+    }
+  }
+  if (parse) {
+    error = String("HA JSON: ") + parse.c_str();
+    httpDiagRecord("hass", code, error);
+    return false;
+  }
+  httpDiagRecord("hass", code, "ok");
+  return true;
+}
+
+static void fillCursor(JsonObjectConst d, UsageSnapshot &out) {
+  out.provider = "Cursor";
+  out.plan = strVal(d["c_plan"]);
+  if (!out.plan.length() || out.plan == "unknown") out.plan = "Cursor";
+  setWindow(out.primary, "CURSOR MODELS", usedFromPair(strVal(d["c_models_u"]), strVal(d["c_models_r"])), strVal(d["c_reset"]));
+  setWindow(out.secondary, "OTHER MODELS", usedFromPair(strVal(d["c_other_u"]), strVal(d["c_other_r"])), strVal(d["c_reset"]));
+  out.tertiary.label = "ON DEMAND";
+  float odUsed = -1, odLim = -1, odRem = -1;
+  bool hasU = parseNumber(strVal(d["c_od_u"]), odUsed);
+  bool hasL = parseNumber(strVal(d["c_od_l"]), odLim);
+  bool hasR = parseNumber(strVal(d["c_od_r"]), odRem);
+  if (hasU || hasL || hasR) {
+    out.tertiary.monetary = true;
+    out.tertiary.currencySymbol = "$";
+    if (hasU) out.tertiary.usedAmount = odUsed;
+    if (hasL) out.tertiary.limitAmount = odLim;
+    if (hasU && hasL && odLim > 0) out.tertiary.usedPercent = constrain(100.0f * odUsed / odLim, 0.0f, 100.0f);
+    else if (hasR && hasL && odLim > 0) {
+      out.tertiary.usedAmount = odLim - odRem;
+      out.tertiary.usedPercent = constrain(100.0f * (odLim - odRem) / odLim, 0.0f, 100.0f);
+    }
+  }
+  out.ok = out.primary.usedPercent >= 0 || out.secondary.usedPercent >= 0;
+  out.status = out.ok ? "online (Home Assistant)" : "HA: Cursor sensors missing";
+}
+
+static void fillCodex(JsonObjectConst d, UsageSnapshot &out) {
+  out.provider = "Codex";
+  out.plan = strVal(d["x_plan"]);
+  if (!out.plan.length() || out.plan == "unknown") out.plan = "Plus";
+  float five = -1, week = -1, credits = -1;
+  parseNumber(strVal(d["x_5h"]), five);
+  parseNumber(strVal(d["x_week"]), week);
+  parseNumber(strVal(d["x_credits"]), credits);
+  if (five > 100.5f) five = -1;
+  if (week > 100.5f) week = -1;
+  setWindow(out.primary, "5-HOUR LIMIT", five, strVal(d["x_5h_r"]));
+  setWindow(out.secondary, "WEEKLY LIMIT", week, strVal(d["x_week_r"]));
+  if (credits >= 0) out.credits = credits;
+  applyPace(out.recent30m, strVal(d["x_pace"]));
+  if (isTruthy(strVal(d["x_err"]))) {
+    out.ok = false;
+    out.status = "HA: Codex API Error";
+    return;
+  }
+  out.ok = five >= 0 || week >= 0;
+  out.status = out.ok ? "online (Home Assistant)" : "HA: Codex sensors missing";
+}
+
+static void fillClaude(JsonObjectConst d, UsageSnapshot &out) {
+  out.provider = "Claude";
+  out.plan = "PRO";
+  float sess = -1, week = -1, weekAll = -1, credits = -1;
+  parseNumber(strVal(d["l_sess"]), sess);
+  parseNumber(strVal(d["l_week"]), week);
+  parseNumber(strVal(d["l_week_all"]), weekAll);
+  parseNumber(strVal(d["l_credits"]), credits);
+  if (sess > 100.5f) sess = -1;
+  if (week > 100.5f) week = -1;
+  if (weekAll > 100.5f) weekAll = -1;
+  float weekly = week >= 0 ? week : weekAll;
+  setWindow(out.primary, "5-HOUR LIMIT", sess, strVal(d["l_sess_r"]));
+  setWindow(out.secondary, "WEEKLY LIMIT", weekly, strVal(d["l_week_r"]));
+  if (credits >= 0) out.credits = credits;
+  applyPace(out.recent30m, strVal(d["l_pace"]));
+  if (isTruthy(strVal(d["l_err"]))) {
+    out.ok = false;
+    out.status = "HA: Claude API Error";
+    return;
+  }
+  out.ok = sess >= 0 || weekly >= 0;
+  out.status = out.ok ? "online (Home Assistant)" : "HA: Claude sensors missing";
+}
+
+bool haUsageFetchAll(const AppConfig &cfg, UsageSnapshot &cursor, UsageSnapshot &codex,
+                     UsageSnapshot &claude, String &error) {
+  JsonDocument doc;
+  if (!haRequestTemplate(cfg, doc, error)) return false;
+  JsonObjectConst root = doc.as<JsonObjectConst>();
+  if (root.isNull()) {
+    error = "HA template did not return an object";
+    return false;
+  }
+  fillCursor(root, cursor);
+  fillCodex(root, codex);
+  fillClaude(root, claude);
+  cursor.receivedAtMs = millis();
+  codex.receivedAtMs = millis();
+  claude.receivedAtMs = millis();
+  return cursor.ok || codex.ok || claude.ok;
+}
