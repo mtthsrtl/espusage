@@ -192,6 +192,28 @@ static void setWindow(UsageWindow &w, const char *label, float used, const Strin
   w.resetText = prettyReset(resetRaw);
 }
 
+// Pace marker on the bar = how far we are through the billing/reset window.
+static void applyElapsed(UsageWindow &w, const String &startRaw, const String &endRaw,
+                         uint32_t fallbackWindowSec = 0, float forcedElapsed = -1) {
+  if (forcedElapsed >= 0) {
+    w.elapsedPercent = constrain(forcedElapsed, 0.0f, 100.0f);
+  }
+  time_t end = parseResetEpoch(endRaw);
+  time_t start = parseResetEpoch(startRaw);
+  if (start <= 0 && end > 0 && fallbackWindowSec > 0)
+    start = end - (time_t)fallbackWindowSec;
+  if (start > 0 && end > start) {
+    w.windowSeconds = (uint32_t)(end - start);
+    if (forcedElapsed < 0) {
+      time_t now = time(nullptr);
+      if (now > 1700000000) {
+        float elapsed = 100.0f * (float)(now - start) / (float)(end - start);
+        w.elapsedPercent = constrain(elapsed, 0.0f, 100.0f);
+      }
+    }
+  }
+}
+
 static void applyPace(RecentUsage30m &recent, const String &paceRaw) {
   float pace = 0;
   if (!parseNumber(paceRaw, pace)) return;
@@ -230,6 +252,7 @@ static bool haRequestTemplate(const AppConfig &cfg, JsonDocument &out, String &e
       "\"c_od_r\":states('sensor.cursor_usage_on_demand_verbleibend_rohwert_einheit_ungeprueft'),"
       "\"c_od_l\":states('sensor.cursor_usage_on_demand_limit_rohwert_einheit_ungeprueft'),"
       "\"c_plan\":states('sensor.cursor_usage_tarif'),"
+      "\"c_start\":states('sensor.cursor_usage_abrechnungsbeginn'),"
       "\"c_reset\":states('sensor.cursor_usage_abrechnungsende'),"
       "\"x_5h\":states('sensor.openai_usage_matthias_ertl_gmail_com_plus_5_hour_usage'),"
       "\"x_5h_r\":states('sensor.openai_usage_matthias_ertl_gmail_com_plus_5_hour_usage_reset_time'),"
@@ -361,6 +384,11 @@ static void fillCursor(JsonObjectConst d, UsageSnapshot &out) {
     out.secondary.resetText = reset;
     out.tertiary.resetText = reset;
   }
+  float forcedElapsed = -1;
+  if (!d["c_elapsed"].isNull()) parseNumber(strVal(d["c_elapsed"]), forcedElapsed);
+  applyElapsed(out.primary, strVal(d["c_start"]), strVal(d["c_reset"]), 0, forcedElapsed);
+  applyElapsed(out.secondary, strVal(d["c_start"]), strVal(d["c_reset"]), 0, forcedElapsed);
+  applyElapsed(out.tertiary, strVal(d["c_start"]), strVal(d["c_reset"]), 0, forcedElapsed);
   out.ok = out.primary.usedPercent >= 0 || out.secondary.usedPercent >= 0;
   out.status = out.ok ? "online (Home Assistant)" : "HA: Cursor sensors missing";
 }
@@ -377,6 +405,8 @@ static void fillCodex(JsonObjectConst d, UsageSnapshot &out) {
   if (week > 100.5f) week = -1;
   setWindow(out.primary, "5-HOUR LIMIT", five, strVal(d["x_5h_r"]));
   setWindow(out.secondary, "WEEKLY LIMIT", week, strVal(d["x_week_r"]));
+  applyElapsed(out.primary, "", strVal(d["x_5h_r"]), 5UL * 3600UL);
+  applyElapsed(out.secondary, "", strVal(d["x_week_r"]), 7UL * 86400UL);
   if (credits >= 0) out.credits = credits;
   applyPace(out.recent30m, strVal(d["x_pace"]));
   if (isTruthy(strVal(d["x_err"]))) {
@@ -402,6 +432,8 @@ static void fillClaude(JsonObjectConst d, UsageSnapshot &out) {
   float weekly = week >= 0 ? week : weekAll;
   setWindow(out.primary, "5-HOUR LIMIT", sess, strVal(d["l_sess_r"]));
   setWindow(out.secondary, "WEEKLY LIMIT", weekly, strVal(d["l_week_r"]));
+  applyElapsed(out.primary, "", strVal(d["l_sess_r"]), 5UL * 3600UL);
+  applyElapsed(out.secondary, "", strVal(d["l_week_r"]), 7UL * 86400UL);
   if (credits >= 0) out.credits = credits;
   applyPace(out.recent30m, strVal(d["l_pace"]));
   if (isTruthy(strVal(d["l_err"]))) {
