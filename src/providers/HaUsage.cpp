@@ -134,21 +134,27 @@ static String prettyReset(const String &raw) {
   if (!s.length() || s == "unknown" || s == "unavailable" || s == "none" || s == "None") return "";
   time_t end = parseResetEpoch(s);
   time_t now = time(nullptr);
-  if (end > 0) {
-    setenv("TZ", kBerlinTz, 1);
-    tzset();
-    struct tm endTm = {};
-    localtime_r(&end, &endTm);
-    char buf[28];
-    if (now > 1700000000) {
-      struct tm nowTm = {};
-      localtime_r(&now, &nowTm);
-      if (nowTm.tm_mday == endTm.tm_mday && nowTm.tm_mon == endTm.tm_mon && nowTm.tm_year == endTm.tm_year) {
-        snprintf(buf, sizeof(buf), "reset %02d:%02d", endTm.tm_hour, endTm.tm_min);
-        return String(buf);
-      }
+  if (end > 0 && now > 1700000000) {
+    if (end <= now) return "jetzt";
+    uint32_t sec = (uint32_t)(end - now);
+    uint32_t days = sec / 86400UL;
+    sec %= 86400UL;
+    uint32_t hours = sec / 3600UL;
+    uint32_t mins = (sec % 3600UL) / 60UL;
+    char buf[40];
+    if (days > 0) {
+      snprintf(buf, sizeof(buf), "noch %u %s %u Stunde%s",
+               (unsigned)days, days == 1 ? "Tag" : "Tage",
+               (unsigned)hours, hours == 1 ? "" : "n");
+      return String(buf);
     }
-    snprintf(buf, sizeof(buf), "reset %02d.%02d. %02d:%02d", endTm.tm_mday, endTm.tm_mon + 1, endTm.tm_hour, endTm.tm_min);
+    if (hours > 0) {
+      snprintf(buf, sizeof(buf), "noch %u Stunde%s %u Minute%s",
+               (unsigned)hours, hours == 1 ? "" : "n",
+               (unsigned)mins, mins == 1 ? "" : "n");
+      return String(buf);
+    }
+    snprintf(buf, sizeof(buf), "noch %u Minute%s", (unsigned)mins, mins == 1 ? "" : "n");
     return String(buf);
   }
   if (s.length() > 28) return s.substring(0, 28);
