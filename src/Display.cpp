@@ -6,6 +6,7 @@
 #include <Arduino_GFX_Library.h>
 #include <Wire.h>
 #include <lvgl.h>
+#include <time.h>
 
 static Arduino_DataBus *bus = new Arduino_SWSPI(GFX_NOT_DEFINED, 39, 48, 47, GFX_NOT_DEFINED);
 static Arduino_ESP32RGBPanel *rgb = new Arduino_ESP32RGBPanel(18,17,16,21,11,12,13,14,0,8,20,3,46,9,10,4,5,6,7,15,1,10,8,50,1,10,8,20,0,10000000,false,0,0,0);
@@ -680,6 +681,25 @@ static void setFlowProgress(lv_obj_t *track, lv_obj_t *fill, lv_obj_t *flow, int
   }
 }
 
+// Finish clock in local TZ (Europe/Berlin via setenv TZ in main).
+static String printFinishClockText(int remainingSeconds) {
+  if (remainingSeconds < 0) return "";
+  time_t now = time(nullptr);
+  if (now < 1700000000) return "";  // NTP not ready yet
+  time_t finish = now + (time_t)remainingSeconds;
+  struct tm nowTm = {}, finTm = {};
+  localtime_r(&now, &nowTm);
+  localtime_r(&finish, &finTm);
+  char buf[24];
+  if (nowTm.tm_yday != finTm.tm_yday || nowTm.tm_year != finTm.tm_year) {
+    snprintf(buf, sizeof(buf), "%02d.%02d. %02d:%02d",
+             finTm.tm_mday, finTm.tm_mon + 1, finTm.tm_hour, finTm.tm_min);
+  } else {
+    snprintf(buf, sizeof(buf), "%02d:%02d", finTm.tm_hour, finTm.tm_min);
+  }
+  return String(buf);
+}
+
 static float blendPrintProgress(const BambuStatus &status) {
   float pct = status.percent >= 0 ? (float)status.percent : -1.0f;
   float layerPct = -1.0f;
@@ -774,8 +794,8 @@ static void tickPrintProgressAnim() {
         mins = mins % 60;
         text = "ETA " + String(hours) + "h " + String(mins) + "m";
       }
-      if (printReportedLayer >= 0 && printReportedTotalLayers > 0)
-        text += " | L" + String(printReportedLayer) + "/" + String(printReportedTotalLayers);
+      String finish = printFinishClockText(remSec);
+      if (finish.length()) text += " | " + finish;
       lv_label_set_text(printEtaLabel, text.c_str());
     }
   }
@@ -1448,8 +1468,10 @@ void displayUpdatePrint(const BambuStatus &status) {
   }
   if (printEtaLabel) {
     String eta = etaText(status.remainingMinutes);
-    if (printStateIsActive(state) && status.layer >= 0 && status.totalLayers > 0)
-      eta += " | L" + String(status.layer) + "/" + String(status.totalLayers);
+    if (status.remainingMinutes >= 0) {
+      String finish = printFinishClockText(status.remainingMinutes * 60);
+      if (finish.length()) eta += " | " + finish;
+    }
     lv_label_set_text(printEtaLabel, eta.c_str());
   }
   if (printSpeedLabel) {
