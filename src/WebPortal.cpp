@@ -39,6 +39,7 @@ static constexpr size_t kOtaChunkCap = 16 * 1024;
 static uint8_t *otaChunkBuf = nullptr;
 
 static void otaAbortSession(const char *why);
+static bool otaTryFinalize(const char *why);
 
 static void otaFreeChunkBuf() {
   if (otaChunkBuf) {
@@ -74,6 +75,8 @@ static bool otaWriteBytes(const uint8_t *data, size_t len) {
 }
 
 static void otaPumpTcp() {
+  // Never accept/write while Update.begin() is still pending — that raced and
+  // dropped the start of the image, so finish later returned HTTP 500.
   if (!otaSessionActive || otaPendingInit) return;
   otaEnsureTcpListen();
   if (!otaTcpClient || !otaTcpClient.connected()) {
@@ -82,7 +85,7 @@ static void otaPumpTcp() {
       otaCloseTcpClient();
       otaTcpClient = incoming;
       otaTcpClient.setNoDelay(true);
-      otaTcpClient.setTimeout(50);
+      otaTcpClient.setTimeout(20);
       otaBusy = true;
       otaSessionMs = millis();
       Serial.printf("[ota] tcp client heap=%u\n", (unsigned)ESP.getFreeHeap());
@@ -96,8 +99,9 @@ static void otaPumpTcp() {
       return;
     }
   }
-  // Drain a few TCP windows per loop without starving handleClient.
-  for (int burst = 0; burst < 8; ++burst) {
+  // During OTA the main loop only runs webLoop — drain aggressively so the
+  // PC sender cannot overrun the tiny LwIP RX window.
+  for (int burst = 0; burst < 48; ++burst) {
     int avail = otaTcpClient.available();
     if (avail <= 0) break;
     size_t want = (size_t)avail;
@@ -111,14 +115,22 @@ static void otaPumpTcp() {
       otaCloseTcpClient();
       return;
     }
-    if ((otaBytes & 0x7FFF) == 0) {
+    if ((otaBytes & 0xFFFF) == 0) {
       Serial.printf("[ota] tcp => %u/%u\n", (unsigned)otaBytes, (unsigned)otaExpected);
     }
     if (otaExpected && otaBytes >= otaExpected) {
       Serial.printf("[ota] tcp complete %u\n", (unsigned)otaBytes);
       otaCloseTcpClient();
-      break;
+      // Leave session active — HTTP /finish or deferred auto-finalize in webLoop.
+      return;
     }
+  }
+}
+
+static void otaDrainRemaining() {
+  for (int i = 0; i < 64 && otaSessionActive && !otaPendingInit; ++i) {
+    if (!otaTcpClient || !otaTcpClient.connected() || otaTcpClient.available() <= 0) break;
+    otaPumpTcp();
   }
 }
 static AppConfig *cfg;
@@ -721,6 +733,11 @@ static void restartAfterResponse(const String &message) {
   ESP.restart();
 }
 
+static void otaRestoreUi() {
+  if (otaGateServices) otaGateServices(false);
+  displaySetBrightness(cfg && cfg->brightness ? cfg->brightness : 85);
+}
+
 static void otaAbortSession(const char *why) {
   Serial.printf("[ota] abort (%s) after %u bytes\n", why ? why : "?", (unsigned)otaBytes);
   if (Update.isRunning()) Update.abort();
@@ -730,16 +747,53 @@ static void otaAbortSession(const char *why) {
   otaSessionActive = false;
   otaPendingInit = false;
   otaExpected = 0;
-  if (otaGateServices) otaGateServices(false);
-  // OTA arms with backlight off — restore it on any abort/timeout path.
-  displaySetBrightness(cfg && cfg->brightness ? cfg->brightness : 85);
+  otaBytes = 0;
+  otaRestoreUi();
+}
+
+// Validates + Update.end. Does not reboot (caller sends HTTP then restarts).
+static bool otaFinalizeCore(const char *why) {
+  if (!otaSessionActive || otaPendingInit) return false;
+  const bool sizedOk = !otaExpected || otaBytes >= otaExpected;
+  bool ok = !Update.hasError() && sizedOk && otaBytes >= kOtaMinImageBytes;
+  Serial.printf("[ota] finalize(%s) written=%u expected=%u sizedOk=%d err=%d\n",
+                why ? why : "?", (unsigned)otaBytes, (unsigned)otaExpected, (int)sizedOk,
+                (int)Update.hasError());
+  if (ok) {
+    ok = Update.end(true);
+    if (!ok) Serial.printf("[ota] Update.end failed: %s\n", Update.errorString());
+  }
+  otaCloseTcpClient();
+  otaFreeChunkBuf();
+  const size_t written = otaBytes;
+  otaBusy = false;
+  otaSessionActive = false;
+  otaPendingInit = false;
+  otaExpected = 0;
+  otaBytes = 0;
+  if (ok) {
+    Serial.printf("[ota] success %u bytes — ready to reboot\n", (unsigned)written);
+    return true;
+  }
+  if (Update.isRunning()) Update.abort();
+  otaRestoreUi();
+  Serial.printf("[ota] finalize failed after %u bytes\n", (unsigned)written);
+  return false;
+}
+
+static bool otaTryFinalize(const char *why) {
+  if (!otaFinalizeCore(why)) return false;
+  delay(300);
+  ESP.restart();
+  return true;
 }
 
 static void otaArmSession(size_t imageSize) {
-  // Arm flags + TCP first and return HTTP immediately. Update.begin() runs on the
-  // next webLoop tick so the begin response is not stuck behind flash erase / TLS.
+  // Arm flags and return HTTP immediately. Update.begin() + TCP listen run on
+  // the next webLoop tick so the begin response is not stuck behind flash erase.
   WiFi.setSleep(false);
-  displaySetBrightness(0);
+  // Keep a dim backlight — full black looked like a brick when finish failed.
+  displaySetBrightness(15);
   if (Update.isRunning()) Update.abort();
   otaCloseTcpClient();
   otaFreeChunkBuf();
@@ -750,8 +804,8 @@ static void otaArmSession(size_t imageSize) {
   otaPendingInit = true;
   otaSessionMs = millis();
   if (otaGateServices) otaGateServices(true);
-  otaEnsureTcpListen();
-  Serial.printf("[ota] session armed size=%u tcp=8032\n", (unsigned)imageSize);
+  // Do NOT listen yet — wait until Update.begin succeeds (avoids head-loss race).
+  Serial.printf("[ota] session armed size=%u tcp=8032 (begin deferred)\n", (unsigned)imageSize);
 }
 
 static void otaInitIfNeeded() {
@@ -762,7 +816,10 @@ static void otaInitIfNeeded() {
   if (!ok) {
     Serial.printf("[ota] Update.begin failed: %s\n", Update.errorString());
     otaAbortSession("begin-failed");
+    return;
   }
+  otaEnsureTcpListen();
+  otaSessionMs = millis();
 }
 
 void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, ViewChangeHandler viewHandler, BambuSessionHandler sessionHandler, ShellySessionHandler shellyHandler, ShellyRefreshHandler shellyRefresh, OtaGateHandler otaGate){
@@ -1352,12 +1409,25 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
  server.on("/api/ota/begin", HTTP_POST, []() {
    size_t imageSize = server.hasArg("size") ? (size_t)server.arg("size").toInt() : 0;
    otaArmSession(imageSize);
-   server.send(200, "application/json", "{\"ok\":true,\"tcp\":8032}");
+   server.send(200, "application/json", "{\"ok\":true,\"tcp\":8032,\"pending\":true}");
+ });
+ server.on("/api/ota/status", HTTP_GET, []() {
+   char buf[220];
+   snprintf(buf, sizeof(buf),
+            "{\"active\":%s,\"pending\":%s,\"listening\":%s,\"bytes\":%u,\"expected\":%u,\"busy\":%s,\"error\":%s}",
+            otaSessionActive ? "true" : "false",
+            otaPendingInit ? "true" : "false",
+            otaTcpListening ? "true" : "false",
+            (unsigned)otaBytes,
+            (unsigned)otaExpected,
+            otaBusy ? "true" : "false",
+            Update.hasError() ? "true" : "false");
+   server.send(200, "application/json", buf);
  });
  // Browser fallback: text/plain base64 (WebServer plain arg). Preferred path is TCP :8032.
  server.on("/api/ota/chunk", HTTP_POST, []() {
-   if (!otaSessionActive || Update.hasError()) {
-     server.send(500, "application/json", "{\"ok\":false,\"error\":\"no-session\"}");
+   if (!otaSessionActive || otaPendingInit || Update.hasError()) {
+     server.send(409, "application/json", "{\"ok\":false,\"error\":\"no-session\"}");
      return;
    }
    const String &b64 = server.arg("plain");
@@ -1393,14 +1463,17 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
    server.send(200, "application/json", "{\"ok\":true}");
  });
  server.on("/api/ota/finish", HTTP_POST, []() {
-   bool sizedOk = !otaExpected || otaBytes >= otaExpected;
-   bool ok = otaSessionActive && !Update.hasError() && sizedOk && otaBytes >= kOtaMinImageBytes && Update.end(true);
-   Serial.printf("[ota] finish ok=%d written=%u expected=%u\n", ok, (unsigned)otaBytes, (unsigned)otaExpected);
-   otaCloseTcpClient();
-   if (!ok && Update.isRunning()) Update.abort();
-   otaBusy = false;
-   otaSessionActive = false;
-   otaExpected = 0;
+   if (otaPendingInit) {
+     server.send(409, "text/plain", "OTA still initializing");
+     return;
+   }
+   if (!otaSessionActive) {
+     server.send(409, "text/plain", "No OTA session");
+     return;
+   }
+   // Client often POSTs finish while the last TCP window is still in LwIP.
+   otaDrainRemaining();
+   const bool ok = otaFinalizeCore("http-finish");
    if (ok) {
      server.send_P(200, "text/html", OTA_SUCCESS_PAGE);
      delay(750);
@@ -1424,9 +1497,16 @@ void webLoop(){
   }
   if (webLoopEntered) return; // never nest handleClient (OTA + TLS pump)
   webLoopEntered = true;
-  server.handleClient();
+  // Begin flash erase before accepting HTTP/TCP payload for this tick.
   otaInitIfNeeded();
+  server.handleClient();
   otaPumpTcp();
+  // Extra drain pass: finish/HTTP handlers may have returned while TCP still has data.
+  if (otaSessionActive && !otaPendingInit) otaPumpTcp();
+  // Auto-finalize once expected size is fully written (TCP sender may already be gone).
+  if (otaSessionActive && !otaPendingInit && otaExpected && otaBytes >= otaExpected) {
+    otaTryFinalize("tcp-complete");
+  }
   webLoopEntered = false;
 }
 bool webOtaBusy(){return otaBusy || otaSessionActive;}
