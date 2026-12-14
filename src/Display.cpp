@@ -202,13 +202,13 @@ static void updateProviderStatus(uint8_t provider, const UsageSnapshot &snapshot
     return;
   }
   uint32_t ageSeconds = snapshot.receivedAtMs ? (millis() - snapshot.receivedAtMs) / 1000 : 0;
-  // MQTT retain feeds stay valid until the next message — no age-based STALE.
+  // MQTT retain feeds stay valid until the next message — no age-based STALE / no "0S".
   const bool mqttLive = snapshot.status.indexOf("MQTT") >= 0 || snapshot.status.startsWith("online");
   bool stale = snapshot.status.startsWith("stale:") ||
                (!mqttLive && !snapshot.status.equals("cached") && ageSeconds >= staleAfterSeconds);
   String text = stale
-    ? "#F0A020 STALE - " + dataAge(ageSeconds, true) + "# - #45D597 ONLINE#"
-    : "#777777 " + dataAge(ageSeconds, false) + "# - #45D597 ONLINE#";
+    ? "#F0A020 STALE# - #45D597 ONLINE#"
+    : "#45D597 ONLINE#";
   lv_label_set_recolor(providerStatusLabels[provider], true);
   lv_label_set_text(providerStatusLabels[provider], text.c_str());
 }
