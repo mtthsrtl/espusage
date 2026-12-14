@@ -50,7 +50,7 @@ static lv_indev_t *touchInputDevice = nullptr;
 
 static constexpr uint8_t METRIC_COUNT = 6;
 static constexpr uint8_t PROVIDER_COUNT = 3;
-static lv_obj_t *networkLabel, *modeLabel, *providerStatusLabels[PROVIDER_COUNT], *providerPlanLabels[PROVIDER_COUNT];
+static lv_obj_t *networkLabel, *mqttLinkBadge, *modeLabel, *providerStatusLabels[PROVIDER_COUNT], *providerPlanLabels[PROVIDER_COUNT];
 static lv_obj_t *providerTitleLabels[PROVIDER_COUNT], *providerIcons[PROVIDER_COUNT];
 static lv_obj_t *nameLabels[METRIC_COUNT], *statusLabels[METRIC_COUNT], *values[METRIC_COUNT], *bars[METRIC_COUNT];
 static lv_obj_t *paceMarkers[METRIC_COUNT], *resetLabels[METRIC_COUNT], *rows[METRIC_COUNT];
@@ -68,6 +68,7 @@ static String rowStatus[METRIC_COUNT], networkAddress;
 static String networkIpText;
 static String dataSourceText;
 static bool networkConnected = false;
+static bool mqttLinkConnected = false;
 static uint32_t sourcePulseUntilMs = 0;
 static uint32_t latestUsageAtMs = 0;
 static UsageSnapshot latestCodex, latestCursor, latestClaude;
@@ -1262,6 +1263,15 @@ void displayBegin(const AppConfig &config) {
   lv_obj_t *title = label(lv_scr_act(), dashboardTitle, &lv_font_montserrat_20, C(0xF5F7FA)); lv_obj_set_pos(title, 16, 5);
   modeLabel = label(lv_scr_act(), "USED", &lv_font_montserrat_12, C(0xC5CCD6)); lv_obj_align(modeLabel, LV_ALIGN_TOP_MID, 0, 11);
   networkLabel = label(lv_scr_act(), "STARTING", &lv_font_montserrat_12, C(0xF2A93B)); lv_obj_align(networkLabel, LV_ALIGN_TOP_RIGHT, -16, 11);
+  mqttLinkBadge = label(lv_scr_act(), "MQTT", &lv_font_montserrat_12, C(0xC8F5E6));
+  lv_obj_set_style_bg_color(mqttLinkBadge, C(0x3A2A12), 0);
+  lv_obj_set_style_bg_opa(mqttLinkBadge, LV_OPA_COVER, 0);
+  lv_obj_set_style_pad_left(mqttLinkBadge, 6, 0);
+  lv_obj_set_style_pad_right(mqttLinkBadge, 6, 0);
+  lv_obj_set_style_pad_top(mqttLinkBadge, 2, 0);
+  lv_obj_set_style_pad_bottom(mqttLinkBadge, 2, 0);
+  lv_obj_set_style_radius(mqttLinkBadge, 8, 0);
+  lv_obj_align(mqttLinkBadge, LV_ALIGN_TOP_RIGHT, -16, 8);
 
   bool flat = config.displayStyle == 1;
   // Single screen: Claude + Codex + Cursor. No On Demand, no 30-min rows, no rotation.
@@ -1406,6 +1416,26 @@ bool displayConsumeTouchActivity() {
   return activity;
 }
 
+static void refreshMqttLinkBadge() {
+  if (!mqttLinkBadge) return;
+  const char *text = !networkConnected ? "WIFI" : (mqttLinkConnected ? "MQTT OK" : "MQTT …");
+  uint32_t bg = !networkConnected ? 0x3A2A12 : (mqttLinkConnected ? 0x143528 : 0x3A2A12);
+  uint32_t fg = !networkConnected ? 0xF2A93B : (mqttLinkConnected ? 0xC8F5E6 : 0xF2A93B);
+  lv_label_set_text(mqttLinkBadge, text);
+  lv_obj_set_style_text_color(mqttLinkBadge, C(fg), 0);
+  lv_obj_set_style_bg_color(mqttLinkBadge, C(bg), 0);
+  // Keep badge immediately left of the age/IP line.
+  if (networkLabel) {
+    lv_obj_update_layout(networkLabel);
+    lv_coord_t netX = lv_obj_get_x(networkLabel);
+    lv_obj_update_layout(mqttLinkBadge);
+    lv_coord_t badgeW = lv_obj_get_width(mqttLinkBadge);
+    lv_obj_set_pos(mqttLinkBadge, netX - badgeW - 8, 8);
+  } else {
+    lv_obj_align(mqttLinkBadge, LV_ALIGN_TOP_RIGHT, -16, 8);
+  }
+}
+
 static void refreshNetworkLabels() {
   const bool pulsing = sourcePulseUntilMs && (int32_t)(millis() - sourcePulseUntilMs) < 0;
   String age;
@@ -1413,7 +1443,7 @@ static void refreshNetworkLabels() {
     age = dataAge((millis() - latestUsageAtMs) / 1000, true);
     age.toLowerCase();
   }
-  // Single compact age before source: "12s MQTT 192.168.178.123" (no leading space).
+  // Age + IP only — MQTT link state lives in the badge to the left.
   String shown;
   auto appendPart = [&](const String &part) {
     if (!part.length()) return;
@@ -1421,7 +1451,6 @@ static void refreshNetworkLabels() {
     shown += part;
   };
   appendPart(age);
-  appendPart(dataSourceText);
   appendPart(networkIpText.length() ? networkIpText : (networkConnected ? String("…") : String("STARTING")));
   networkAddress = networkConnected ? networkIpText : "";
   if (networkLabel) {
@@ -1430,20 +1459,27 @@ static void refreshNetworkLabels() {
       lv_label_set_text(networkLabel, shown.c_str());
       lv_obj_set_style_text_color(networkLabel, C(!networkConnected ? 0xF2A93B : (pulsing ? 0xFFFFFF : 0x45D597)), 0);
     } else {
-      // Muted age, green source+IP.
-      String colored = "#8B939E " + age + "# #45D597";
-      if (dataSourceText.length()) colored += " " + dataSourceText;
-      if (networkIpText.length()) colored += " " + networkIpText;
-      colored += "#";
+      String colored = "#8B939E " + age + "# #45D597 " + networkIpText + "#";
       lv_label_set_recolor(networkLabel, true);
       lv_label_set_text(networkLabel, colored.c_str());
     }
   }
   if (printNetworkLabel) {
+    String printShown = shown;
+    if (dataSourceText.length()) {
+      printShown = age;
+      if (printShown.length()) printShown += " ";
+      printShown += dataSourceText;
+      if (networkIpText.length()) {
+        printShown += " ";
+        printShown += networkIpText;
+      }
+    }
     lv_label_set_recolor(printNetworkLabel, false);
-    lv_label_set_text(printNetworkLabel, shown.c_str());
+    lv_label_set_text(printNetworkLabel, printShown.c_str());
     lv_obj_set_style_text_color(printNetworkLabel, C(!networkConnected ? 0xF2A93B : (pulsing ? 0xFFFFFF : 0x45D597)), 0);
   }
+  refreshMqttLinkBadge();
 }
 
 void displaySetNetwork(const String &text, bool connected) {
@@ -1455,6 +1491,12 @@ void displaySetNetwork(const String &text, bool connected) {
 void displaySetDataSource(const char *source) {
   dataSourceText = source && source[0] ? String(source) : String();
   refreshNetworkLabels();
+}
+
+void displaySetMqttLink(bool connected) {
+  if (mqttLinkConnected == connected) return;
+  mqttLinkConnected = connected;
+  refreshMqttLinkBadge();
 }
 
 void displayPulseDataSource() {

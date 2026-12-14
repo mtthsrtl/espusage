@@ -655,6 +655,7 @@ void loop(){
     }
   }
   haMqttLoop();
+  displaySetMqttLink(config.mqtt.enabled && haMqttConnected());
   if (webOtaBusy()) return;
   if (mqttUsageDirty) {
     mqttUsageDirty = false;
@@ -680,8 +681,13 @@ void loop(){
   }
   if (webOtaBusy()) return;
   if (WiFi.status() == WL_CONNECTED) {
-    const uint16_t refreshSec = config.refreshSeconds < kMinRefreshSeconds ? kMinRefreshSeconds : config.refreshSeconds;
+    // MQTT ingest always pulls retains every 10s (HA often keeps values unchanged).
+    const uint16_t refreshSec = config.mqtt.enabled
+                                    ? 10
+                                    : (config.refreshSeconds < kMinRefreshSeconds ? kMinRefreshSeconds
+                                                                                 : config.refreshSeconds);
     const uint32_t interval = (uint32_t)refreshSec * 1000UL;
+    if (config.mqtt.enabled && config.refreshSeconds != 10) config.refreshSeconds = 10;
     auto backoffDone = [](uint32_t untilMs) {
       return !untilMs || (int32_t)(millis() - untilMs) >= 0;
     };
@@ -705,8 +711,9 @@ void loop(){
         loggedMqttOnly = true;
         Serial.println("[usage] MQTT-only: skip HA HTTP and provider HTTPS (ai-usage/+/json)");
       }
-      // Light tick only: no resubscribe flood, no 73-topic republish (that froze the UI).
-      // Live updates arrive on the existing subscription; header age ticks in displayLoop.
+      // Light retain pull only (no 73-topic republish — that froze the UI).
+      // HA often keeps values unchanged for minutes; resubscribe re-delivers retain.
+      haMqttResubscribeAiUsage();
       auto markMqttWait = [](UsageSnapshot &cached, const char *providerName, bool enabled) {
         if (!enabled) {
           cached = UsageSnapshot();

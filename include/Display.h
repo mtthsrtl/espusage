@@ -57,6 +57,7 @@ void displayUpdate(const UsageSnapshot &codex, const UsageSnapshot &cursor, cons
 void displayUpdatePrint(const BambuStatus &status);
 void displaySetNetwork(const String &text, bool connected);
 void displaySetDataSource(const char *source);
+void displaySetMqttLink(bool connected);
 void displayPulseDataSource();
 TouchDiagnostics displayGetTouchDiagnostics();
 const uint16_t *displayGetFramebuffer();
