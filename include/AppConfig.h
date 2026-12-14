@@ -79,7 +79,7 @@ struct AppConfig {
   String tokenApiKey;
   bool codexCreditsFallback = false;
   uint8_t brightness = 85;
-  uint16_t refreshSeconds = 15;
+  uint16_t refreshSeconds = 10;
   uint8_t warningPercent = 70;
   uint8_t criticalPercent = 90;
   uint32_t overpaceColor = 0xDDF542;

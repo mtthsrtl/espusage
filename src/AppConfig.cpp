@@ -28,8 +28,8 @@ bool loadConfig(AppConfig &c) {
   c.claude.accountId = prefs.getString("claude_acct", "");
   c.claudePlan = prefs.getString("claude_plan", "");
   c.brightness = prefs.getUChar("bright", 85);
-  // MQTT-only: refresh is seconds (default 15). Old minute key is ignored.
-  c.refreshSeconds = constrain(prefs.getUShort("refresh_s", 15), (uint16_t)5, (uint16_t)3600);
+  // MQTT-only: pull retains every 10s by default.
+  c.refreshSeconds = constrain(prefs.getUShort("refresh_s", 10), (uint16_t)5, (uint16_t)3600);
   c.warningPercent = prefs.getUChar("warn_pct", 70);
   c.criticalPercent = prefs.getUChar("crit_pct", 90);
   c.overpaceColor = prefs.getUInt("over_color", 0xDDF542) & 0xFFFFFF;
