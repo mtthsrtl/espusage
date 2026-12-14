@@ -1359,33 +1359,21 @@ void displayLoop() {
   }
 }
 void displaySetBrightness(uint8_t value) {
+  // Guition BL on GPIO38 is a simple enable: digital HIGH is full bright.
+  // LEDC PWM (even at 100% duty) looked much dimmer on this panel.
   if (!backlightPwmReady) {
     pinMode(kBacklightPin, OUTPUT);
-    const uint32_t got = ledcSetup(kBacklightPwmChannel, kBacklightPwmFreqHz, kBacklightPwmBits);
-    backlightUsePwm = got > 0;
-    if (backlightUsePwm) {
-      ledcAttachPin(kBacklightPin, kBacklightPwmChannel);
-      Serial.printf("[display] backlight PWM %lu Hz / %u-bit\n",
-                    (unsigned long)got, (unsigned)kBacklightPwmBits);
-    } else {
-      Serial.println("[display] backlight PWM setup failed; using digital GPIO");
-    }
+    backlightUsePwm = false;
     backlightPwmReady = true;
+    Serial.println("[display] backlight digital GPIO38");
   }
   if (value > 0) {
     lastOnBrightness = constrain(value, 1, 100);
     displayBacklightOn = true;
-    if (backlightUsePwm) {
-      // Map 1..100 → 25..255 so "on" is never an almost-black duty cycle.
-      uint32_t duty = 25 + ((uint32_t)lastOnBrightness * 230) / 100;
-      ledcWrite(kBacklightPwmChannel, duty);
-    } else {
-      digitalWrite(kBacklightPin, HIGH);
-    }
+    digitalWrite(kBacklightPin, HIGH);
   } else {
     displayBacklightOn = false;
-    if (backlightUsePwm) ledcWrite(kBacklightPwmChannel, 0);
-    else digitalWrite(kBacklightPin, LOW);
+    digitalWrite(kBacklightPin, LOW);
   }
 }
 
