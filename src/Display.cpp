@@ -18,8 +18,10 @@ static constexpr uint8_t TOUCH_SDA = 19;
 static constexpr uint8_t TOUCH_SCL = 45;
 static constexpr uint8_t kBacklightPin = 38;
 static constexpr uint8_t kBacklightPwmChannel = 0;
-static constexpr uint32_t kBacklightPwmFreqHz = 150;
+// 150 Hz @ 8-bit fails LEDC on this S3 (div_param overflow) → black panel.
+static constexpr uint32_t kBacklightPwmFreqHz = 5000;
 static constexpr uint8_t kBacklightPwmBits = 8;
+static bool backlightUsePwm = false;
 static uint8_t lastOnBrightness = 85;
 static bool backlightPwmReady = false;
 static constexpr uint8_t GT911_PRIMARY_ADDRESS = 0x5D;
@@ -1229,13 +1231,7 @@ void displayBegin(const AppConfig &config) {
   // Bring up the board's independent GT911 bus before the RGB peripheral.
   // This also gives a useful boot-time probe even if LVGL never sees a press.
   touchBegin();
-  // 150 Hz PWM backlight (GPIO 38). Digital on/off alone looked like flicker when
-  // brightness was stuck at 1% and the panel lost RGB refresh during long stalls.
-  if (!backlightPwmReady) {
-    ledcSetup(kBacklightPwmChannel, kBacklightPwmFreqHz, kBacklightPwmBits);
-    ledcAttachPin(kBacklightPin, kBacklightPwmChannel);
-    backlightPwmReady = true;
-  }
+  // PWM backlight on GPIO 38 (5 kHz / 8-bit — 150 Hz was rejected by LEDC on S3).
   displaySetBrightness(config.brightness ? config.brightness : 85);
   gfx->begin(10000000); gfx->fillScreen(BLACK);
   lv_init(); drawMemory = (lv_color_t *)heap_caps_malloc(480 * 32 * sizeof(lv_color_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -1364,19 +1360,32 @@ void displayLoop() {
 }
 void displaySetBrightness(uint8_t value) {
   if (!backlightPwmReady) {
-    ledcSetup(kBacklightPwmChannel, kBacklightPwmFreqHz, kBacklightPwmBits);
-    ledcAttachPin(kBacklightPin, kBacklightPwmChannel);
+    pinMode(kBacklightPin, OUTPUT);
+    const uint32_t got = ledcSetup(kBacklightPwmChannel, kBacklightPwmFreqHz, kBacklightPwmBits);
+    backlightUsePwm = got > 0;
+    if (backlightUsePwm) {
+      ledcAttachPin(kBacklightPin, kBacklightPwmChannel);
+      Serial.printf("[display] backlight PWM %lu Hz / %u-bit\n",
+                    (unsigned long)got, (unsigned)kBacklightPwmBits);
+    } else {
+      Serial.println("[display] backlight PWM setup failed; using digital GPIO");
+    }
     backlightPwmReady = true;
   }
   if (value > 0) {
     lastOnBrightness = constrain(value, 1, 100);
     displayBacklightOn = true;
-    // Map 1..100 → 25..255 so "on" is never an almost-black duty cycle.
-    uint32_t duty = 25 + ((uint32_t)lastOnBrightness * 230) / 100;
-    ledcWrite(kBacklightPwmChannel, duty);
+    if (backlightUsePwm) {
+      // Map 1..100 → 25..255 so "on" is never an almost-black duty cycle.
+      uint32_t duty = 25 + ((uint32_t)lastOnBrightness * 230) / 100;
+      ledcWrite(kBacklightPwmChannel, duty);
+    } else {
+      digitalWrite(kBacklightPin, HIGH);
+    }
   } else {
     displayBacklightOn = false;
-    ledcWrite(kBacklightPwmChannel, 0);
+    if (backlightUsePwm) ledcWrite(kBacklightPwmChannel, 0);
+    else digitalWrite(kBacklightPin, LOW);
   }
 }
 
