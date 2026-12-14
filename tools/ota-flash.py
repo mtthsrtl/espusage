@@ -17,10 +17,10 @@ import urllib.request
 from urllib.parse import urlparse
 
 DEFAULT_FW = pathlib.Path(r"E:\espusage\.pio\build\guition-4848s040\firmware.bin")
-CHUNK = 4 * 1024
-PACE_EVERY = 16 * 1024
-PACE_SLEEP = 0.025
-DRAIN_SLEEP = 4.0
+CHUNK = 2 * 1024
+PACE_EVERY = 8 * 1024
+PACE_SLEEP = 0.04
+DRAIN_SLEEP = 5.0
 
 
 def http(method: str, url: str, data: bytes | None = None, timeout: float = 30):

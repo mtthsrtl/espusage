@@ -1263,15 +1263,18 @@ void displayBegin(const AppConfig &config) {
   lv_obj_t *title = label(lv_scr_act(), dashboardTitle, &lv_font_montserrat_20, C(0xF5F7FA)); lv_obj_set_pos(title, 16, 5);
   modeLabel = label(lv_scr_act(), "USED", &lv_font_montserrat_12, C(0xC5CCD6)); lv_obj_align(modeLabel, LV_ALIGN_TOP_MID, 0, 11);
   networkLabel = label(lv_scr_act(), "STARTING", &lv_font_montserrat_12, C(0xF2A93B)); lv_obj_align(networkLabel, LV_ALIGN_TOP_RIGHT, -16, 11);
+  // Place beside the title — TOP_RIGHT next to the IP line was getting clipped/covered.
   mqttLinkBadge = label(lv_scr_act(), "MQTT", &lv_font_montserrat_12, C(0xC8F5E6));
   lv_obj_set_style_bg_color(mqttLinkBadge, C(0x3A2A12), 0);
   lv_obj_set_style_bg_opa(mqttLinkBadge, LV_OPA_COVER, 0);
-  lv_obj_set_style_pad_left(mqttLinkBadge, 6, 0);
-  lv_obj_set_style_pad_right(mqttLinkBadge, 6, 0);
-  lv_obj_set_style_pad_top(mqttLinkBadge, 2, 0);
-  lv_obj_set_style_pad_bottom(mqttLinkBadge, 2, 0);
+  lv_obj_set_style_pad_left(mqttLinkBadge, 7, 0);
+  lv_obj_set_style_pad_right(mqttLinkBadge, 7, 0);
+  lv_obj_set_style_pad_top(mqttLinkBadge, 3, 0);
+  lv_obj_set_style_pad_bottom(mqttLinkBadge, 3, 0);
   lv_obj_set_style_radius(mqttLinkBadge, 8, 0);
-  lv_obj_align(mqttLinkBadge, LV_ALIGN_TOP_RIGHT, -16, 8);
+  lv_obj_clear_flag(mqttLinkBadge, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_pos(mqttLinkBadge, 148, 6);
+  lv_obj_move_foreground(mqttLinkBadge);
 
   bool flat = config.displayStyle == 1;
   // Single screen: Claude + Codex + Cursor. No On Demand, no 30-min rows, no rotation.
@@ -1421,19 +1424,14 @@ static void refreshMqttLinkBadge() {
   const char *text = !networkConnected ? "WIFI" : (mqttLinkConnected ? "MQTT OK" : "MQTT …");
   uint32_t bg = !networkConnected ? 0x3A2A12 : (mqttLinkConnected ? 0x143528 : 0x3A2A12);
   uint32_t fg = !networkConnected ? 0xF2A93B : (mqttLinkConnected ? 0xC8F5E6 : 0xF2A93B);
+  lv_obj_clear_flag(mqttLinkBadge, LV_OBJ_FLAG_HIDDEN);
   lv_label_set_text(mqttLinkBadge, text);
   lv_obj_set_style_text_color(mqttLinkBadge, C(fg), 0);
   lv_obj_set_style_bg_color(mqttLinkBadge, C(bg), 0);
-  // Keep badge immediately left of the age/IP line.
-  if (networkLabel) {
-    lv_obj_update_layout(networkLabel);
-    lv_coord_t netX = lv_obj_get_x(networkLabel);
-    lv_obj_update_layout(mqttLinkBadge);
-    lv_coord_t badgeW = lv_obj_get_width(mqttLinkBadge);
-    lv_obj_set_pos(mqttLinkBadge, netX - badgeW - 8, 8);
-  } else {
-    lv_obj_align(mqttLinkBadge, LV_ALIGN_TOP_RIGHT, -16, 8);
-  }
+  lv_obj_set_style_bg_opa(mqttLinkBadge, LV_OPA_COVER, 0);
+  // Fixed slot right of "AI USAGE" so it cannot fall off-screen via IP-width math.
+  lv_obj_set_pos(mqttLinkBadge, 148, 6);
+  lv_obj_move_foreground(mqttLinkBadge);
 }
 
 static void refreshNetworkLabels() {
