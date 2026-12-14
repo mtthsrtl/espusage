@@ -75,7 +75,8 @@ bool loadConfig(AppConfig &c) {
   c.mqtt.discovery = prefs.getBool("mqtt_disc", true);
   c.mqtt.port = prefs.getUShort("mqtt_port", 1883);
   if (c.mqtt.port == 0) c.mqtt.port = 1883;
-  c.mqtt.host = prefs.getString("mqtt_host", "");
+  c.mqtt.host = prefs.getString("mqtt_host", "192.168.178.110");
+  if (!c.mqtt.host.length()) c.mqtt.host = "192.168.178.110";
   c.mqtt.user = prefs.getString("mqtt_user", "");
   c.mqtt.password = prefs.getString("mqtt_pw", "");
   c.mqtt.prefix = prefs.getString("mqtt_prefix", "espusage");

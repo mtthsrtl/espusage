@@ -33,7 +33,7 @@ struct MqttConfig {
   bool enabled = false;
   bool discovery = true;
   uint16_t port = 1883;
-  String host;
+  String host = "192.168.178.110";
   String user;
   String password;
   String prefix = "espusage";

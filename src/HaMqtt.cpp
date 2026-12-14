@@ -1,8 +1,10 @@
 #include "HaMqtt.h"
 #include "BuildInfo.h"
+#include "providers/HaUsage.h"
 #include <PubSubClient.h>
 #include <WiFi.h>
 #include <ArduinoJson.h>
+#include <strings.h>
 
 struct HaSensorMeta {
   const char *key;
@@ -99,6 +101,8 @@ static bool discoveryDone = false;
 static uint32_t lastDiscoveryMs = 0;
 static uint32_t lastConnectAttemptMs = 0;
 static uint32_t connectBackoffMs = 2000;
+static AiUsageMqttHandler aiUsageHandler = nullptr;
+static bool subscribedAiUsage = false;
 
 static String nodeId() {
   String host = cfg && cfg->hostname.length() ? cfg->hostname : "espusage";
@@ -116,10 +120,62 @@ static String availabilityTopic() { return topicPrefix() + "/status"; }
 
 static String stateTopic(const char *key) { return topicPrefix() + "/" + key; }
 
+static char providerKeyFromName(const char *name) {
+  if (!name) return 0;
+  if (!strcasecmp(name, "cursor")) return 'c';
+  if (!strcasecmp(name, "codex")) return 'x';
+  if (!strcasecmp(name, "claude")) return 'l';
+  return 0;
+}
+
+static void handleAiUsageMessage(char *topic, byte *payload, unsigned int length) {
+  if (!topic || !payload || !length) return;
+  // Expected: ai-usage/<provider>/json
+  String t(topic);
+  if (!t.startsWith("ai-usage/") || !t.endsWith("/json")) return;
+  int first = t.indexOf('/');
+  int second = t.indexOf('/', first + 1);
+  if (first < 0 || second < 0) return;
+  String provider = t.substring(first + 1, second);
+  char key = providerKeyFromName(provider.c_str());
+  if (!key) return;
+
+  JsonDocument doc;
+  DeserializationError err = deserializeJson(doc, payload, length);
+  if (err) {
+    Serial.printf("[mqtt][ai] JSON parse fail %s: %s\n", topic, err.c_str());
+    return;
+  }
+  JsonObjectConst root = doc.as<JsonObjectConst>();
+  if (root.isNull()) return;
+
+  UsageSnapshot snap;
+  if (!haUsageApplyMqttJson(provider.c_str(), root, snap)) {
+    Serial.printf("[mqtt][ai] map miss %s\n", topic);
+    return;
+  }
+  Serial.printf("[mqtt][ai] %s ok=%d status=%s\n", provider.c_str(), (int)snap.ok, snap.status.c_str());
+  if (aiUsageHandler) aiUsageHandler(key, snap);
+}
+
+static void subscribeAiUsage() {
+  if (subscribedAiUsage) return;
+  // QoS 1 matches HA publisher; retain delivers last snapshot immediately.
+  if (mqtt.subscribe("ai-usage/+/json", 1)) {
+    subscribedAiUsage = true;
+    Serial.println("[mqtt][ai] subscribed ai-usage/+/json");
+  } else {
+    Serial.println("[mqtt][ai] subscribe failed");
+  }
+}
+
 static bool ensureConnected() {
   if (!cfg || !cfg->mqtt.enabled || !cfg->mqtt.host.length()) return false;
   if (WiFi.status() != WL_CONNECTED) return false;
-  if (mqtt.connected()) return true;
+  if (mqtt.connected()) {
+    if (!subscribedAiUsage) subscribeAiUsage();
+    return true;
+  }
   uint32_t now = millis();
   if (lastConnectAttemptMs && (int32_t)(now - lastConnectAttemptMs) < (int32_t)connectBackoffMs) return false;
   lastConnectAttemptMs = now;
@@ -137,11 +193,14 @@ static bool ensureConnected() {
     Serial.printf("[mqtt][ha] Connect failed to %s:%u, backoff=%lu ms\n",
                   cfg->mqtt.host.c_str(), cfg->mqtt.port, (unsigned long)connectBackoffMs);
     discoveryDone = false;
+    subscribedAiUsage = false;
     return false;
   }
   connectBackoffMs = 2000;
+  subscribedAiUsage = false;
   mqtt.publish(willTopic.c_str(), "online", true);
   discoveryDone = false;
+  subscribeAiUsage();
   Serial.printf("[mqtt][ha] Connected to %s:%u as %s\n", cfg->mqtt.host.c_str(), cfg->mqtt.port, clientId.c_str());
   return true;
 }
@@ -206,10 +265,12 @@ static String valueToPayload(JsonVariantConst value) {
 
 void haMqttBegin(AppConfig &config) {
   cfg = &config;
-  mqtt.setBufferSize(2048);
+  mqtt.setBufferSize(4096);
   mqtt.setKeepAlive(30);
   mqtt.setSocketTimeout(5);
+  mqtt.setCallback(handleAiUsageMessage);
   discoveryDone = false;
+  subscribedAiUsage = false;
   lastConnectAttemptMs = 0;
   connectBackoffMs = 2000;
 }
@@ -218,6 +279,7 @@ void haMqttConfigure(AppConfig &config) {
   cfg = &config;
   if (mqtt.connected()) mqtt.disconnect();
   discoveryDone = false;
+  subscribedAiUsage = false;
   lastConnectAttemptMs = 0;
   connectBackoffMs = 500;
 }
@@ -248,5 +310,7 @@ void haMqttPublish(const UsageSnapshot &cursor, const UsageSnapshot &codex, cons
   mqtt.publish(availabilityTopic().c_str(), "online", true);
   Serial.printf("[mqtt][ha] Published %u state topics\n", published);
 }
+
+void haMqttOnAiUsage(AiUsageMqttHandler handler) { aiUsageHandler = handler; }
 
 bool haMqttConnected() { return mqtt.connected(); }

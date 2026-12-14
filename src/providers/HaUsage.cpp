@@ -1,4 +1,5 @@
 #include "providers/HaUsage.h"
+#include <strings.h>
 #include "providers/HttpJson.h"
 #include "LoopWatch.h"
 #include <HTTPClient.h>
@@ -471,6 +472,96 @@ bool haUsageApplyDocument(JsonObjectConst root, UsageSnapshot &cursor, UsageSnap
   codex.receivedAtMs = millis();
   claude.receivedAtMs = millis();
   return cursor.ok || codex.ok || claude.ok;
+}
+
+static void putMapped(JsonObject dst, const char *key, JsonVariantConst v) {
+  if (v.isNull()) return;
+  if (v.is<const char *>()) {
+    const char *s = v.as<const char *>();
+    if (!s || !s[0]) return;
+    if (!strcmp(s, "unavailable") || !strcmp(s, "unknown") || !strcmp(s, "None") || !strcmp(s, "none"))
+      return;
+    dst[key] = s;
+    return;
+  }
+  if (v.is<bool>()) {
+    dst[key] = v.as<bool>() ? "true" : "false";
+    return;
+  }
+  if (v.is<float>() || v.is<double>() || v.is<int>() || v.is<long>() || v.is<unsigned>()) {
+    dst[key] = v;
+    return;
+  }
+  String s = strVal(v);
+  if (s.length()) dst[key] = s;
+}
+
+static void mapCursorMqtt(JsonObjectConst src, JsonObject dst) {
+  putMapped(dst, "c_plan", src["tarif"]);
+  putMapped(dst, "c_start", src["abrechnungsbeginn"]);
+  putMapped(dst, "c_reset", src["abrechnungsende"]);
+  putMapped(dst, "c_models_u", src["cursor_models_verbraucht"]);
+  putMapped(dst, "c_models_r", src["cursor_models_verbleibend"]);
+  putMapped(dst, "c_other_u", src["other_models_verbraucht"]);
+  putMapped(dst, "c_other_r", src["other_models_verbleibend"]);
+  putMapped(dst, "c_od_u", src["on_demand_verbraucht"]);
+  putMapped(dst, "c_od_r", src["on_demand_verbleibend"]);
+  putMapped(dst, "c_od_l", src["on_demand_limit"]);
+}
+
+static void mapCodexMqtt(JsonObjectConst src, JsonObject dst) {
+  putMapped(dst, "x_plan", src["plan_type"]);
+  putMapped(dst, "x_5h", src["5_hour_usage"]);
+  putMapped(dst, "x_5h_r", src["5_hour_usage_reset_time"]);
+  putMapped(dst, "x_week", src["weekly_usage"]);
+  putMapped(dst, "x_week_r", src["weekly_usage_reset_time"]);
+  putMapped(dst, "x_pace", src["week_usage_pace"]);
+  putMapped(dst, "x_credits", src["credit_balance"]);
+  putMapped(dst, "x_err", src["api_error"]);
+}
+
+static void mapClaudeMqtt(JsonObjectConst src, JsonObject dst) {
+  putMapped(dst, "l_sess", src["session_usage"]);
+  putMapped(dst, "l_sess_r", src["session_reset_time"]);
+  putMapped(dst, "l_week", src["week_usage"]);
+  putMapped(dst, "l_week_all", src["weekly_all_models_limit_usage"]);
+  putMapped(dst, "l_week_r", src["weekly_reset_time"]);
+  putMapped(dst, "l_pace", src["week_usage_pace"]);
+  putMapped(dst, "l_credits", src["extra_usage_credits"]);
+  putMapped(dst, "l_err", src["api_error"]);
+}
+
+static void markMqttStatus(UsageSnapshot &out) {
+  if (out.ok && out.status.startsWith("online")) out.status = "online (MQTT)";
+}
+
+bool haUsageApplyMqttJson(const char *provider, JsonObjectConst root, UsageSnapshot &out) {
+  if (!provider || root.isNull()) return false;
+  JsonDocument mapped;
+  JsonObject dst = mapped.to<JsonObject>();
+  if (!strcasecmp(provider, "cursor")) {
+    mapCursorMqtt(root, dst);
+    fillCursor(dst, out);
+    // HA MQTT On-Demand values are cents; display as euros.
+    if (out.tertiary.monetary) {
+      if (out.tertiary.usedAmount >= 0) out.tertiary.usedAmount /= 100.0f;
+      if (out.tertiary.limitAmount >= 0) out.tertiary.limitAmount /= 100.0f;
+      out.tertiary.currencySymbol = "€";
+    }
+    markMqttStatus(out);
+  } else if (!strcasecmp(provider, "codex")) {
+    mapCodexMqtt(root, dst);
+    fillCodex(dst, out);
+    markMqttStatus(out);
+  } else if (!strcasecmp(provider, "claude")) {
+    mapClaudeMqtt(root, dst);
+    fillClaude(dst, out);
+    markMqttStatus(out);
+  } else {
+    return false;
+  }
+  out.receivedAtMs = millis();
+  return out.ok || out.primary.usedPercent >= 0 || out.secondary.usedPercent >= 0 || out.credits >= 0;
 }
 
 bool haUsageFetchAll(const AppConfig &cfg, UsageSnapshot &cursor, UsageSnapshot &codex,

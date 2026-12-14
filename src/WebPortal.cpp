@@ -522,13 +522,13 @@ ready · usage_age_ms · version · hostname · ip</pre>
 </section>
 
 <section class="panel panel-general"><span class=chip>Home Assistant</span><h2>MQTT</h2>
-<p class=lead>Veröffentlichung flacher Usage-Sensoren an deinen Broker. HTTP-Spiegel: <code>/api/ha/sensors</code> usw.</p>
-<label class=check><input type=checkbox name=mqtt_on> MQTT-Publish aktiv</label>
-<label class=switch><input type=checkbox name=mqtt_disc checked><span>Home-Assistant MQTT Discovery</span></label>
+<p class=lead>Primär: AI-Usage von HA abonnieren (<code>ai-usage/{claude,codex,cursor}/json</code> am Broker). Optional: flache Sensoren zurück publishen + Discovery. Fallback bleibt <code>/api/ha/push</code>.</p>
+<label class=check><input type=checkbox name=mqtt_on> MQTT aktiv (Subscribe + optional Publish)</label>
+<label class=switch><input type=checkbox name=mqtt_disc checked><span>Home-Assistant MQTT Discovery (Publish)</span></label>
 <label>Broker-Host</label>
-<input name=mqtt_host autocomplete=off placeholder="192.168.178.110">
-<div class=row><div><label>Port</label><input name=mqtt_port type=number min=1 max=65535 value=1883></div><div><label>Topic-Prefix</label><input name=mqtt_prefix value=espusage></div></div>
-<label>Benutzername (optional)</label>
+<input name=mqtt_host autocomplete=off placeholder="192.168.178.110" value="192.168.178.110">
+<div class=row><div><label>Port</label><input name=mqtt_port type=number min=1 max=65535 value=1883></div><div><label>Topic-Prefix (Publish)</label><input name=mqtt_prefix value=espusage></div></div>
+<label>Benutzername</label>
 <input name=mqtt_user autocomplete=username>
 <label>Passwort</label>
 <input class=secret name=mqtt_pw autocomplete=off spellcheck=false>

@@ -610,6 +610,28 @@ void setup(){
     lastCursorFetchMs = lastCodexFetchMs = lastClaudeFetchMs = millis();
     paintUsageFromCache();
   });
+  haMqttOnAiUsage([](char providerKey, const UsageSnapshot &snap) {
+    if (providerKey == 'c' && config.cursor.enabled) {
+      us = snap;
+      usageCacheSaveProvider('c', us);
+      lastCursorFetchMs = millis();
+    } else if (providerKey == 'x' && config.codex.enabled) {
+      cs = snap;
+      usageCacheSaveProvider('x', cs);
+      lastCodexFetchMs = millis();
+      updateCodexPace(cs);
+      applyCodexCreditsFallback(cs);
+    } else if (providerKey == 'l' && config.claude.enabled) {
+      ls = snap;
+      usageCacheSaveProvider('l', ls);
+      lastClaudeFetchMs = millis();
+      updateClaudePace(ls);
+    } else {
+      return;
+    }
+    webUpdateUsage(cs, us, ls);
+    paintUsageFromCache();
+  });
   servicesReady = true;
   Serial.println("[boot] Web portal ready");
 }
