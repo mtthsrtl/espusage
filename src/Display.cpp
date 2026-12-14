@@ -10,7 +10,7 @@
 
 static Arduino_DataBus *bus = new Arduino_SWSPI(GFX_NOT_DEFINED, 39, 48, 47, GFX_NOT_DEFINED);
 static Arduino_ESP32RGBPanel *rgb = new Arduino_ESP32RGBPanel(18,17,16,21,11,12,13,14,0,8,20,3,46,9,10,4,5,6,7,15,1,10,8,50,1,10,8,20,0,10000000,false,0,0,0);
-static Arduino_RGB_Display *gfx = new Arduino_RGB_Display(480,480,rgb,0,true,bus,GFX_NOT_DEFINED,st7701_type9_init_operations,sizeof(st7701_type9_init_operations));
+static Arduino_RGB_Display *gfx = new Arduino_RGB_Display(480,480,rgb,2,true,bus,GFX_NOT_DEFINED,st7701_type9_init_operations,sizeof(st7701_type9_init_operations));
 static lv_disp_draw_buf_t drawBuf;
 static lv_color_t *drawMemory;
 
@@ -299,7 +299,7 @@ static bool touchProbe() {
     touchRawWidth = rawWidth; touchRawHeight = rawHeight;
     touchReadErrors = 0;
     touchLastError = "none";
-    Serial.printf("[touch][gt911] Detected at 0x%02X, raw=%ux%u, poll=16ms, transform=180deg\n",
+    Serial.printf("[touch][gt911] Detected at 0x%02X, raw=%ux%u, poll=16ms, transform=none (gfx rot=180)\n",
                   touchAddress, rawWidth, rawHeight);
     return true;
   }
@@ -368,10 +368,10 @@ static void readTouch(lv_indev_drv_t *, lv_indev_data_t *data) {
             uint16_t rawY = (uint16_t)points[3] | ((uint16_t)points[4] << 8);
             touchRawX = rawX; touchRawY = rawY; touchPointFrames++;
             touchLastError = "none";
-            // The framebuffer is unrotated, so apply the panel's 180° touch
-            // coordinate transform here.
-            touchX = constrain(479 - (int)rawX, 0, 479);
-            touchY = constrain(479 - (int)rawY, 0, 479);
+            // Display is mounted/drawn at 180° (Arduino_RGB_Display rotation=2).
+            // Touch raw coords already match the rotated LVGL space — no mirror.
+            touchX = constrain((int)rawX, 0, 479);
+            touchY = constrain((int)rawY, 0, 479);
             touchPressed = true;
           } else touchLastError = "GT911 point-buffer read failed";
         } else touchPressed = false;

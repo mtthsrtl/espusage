@@ -82,7 +82,7 @@ static Arduino_ESP32RGBPanel *rgb = new Arduino_ESP32RGBPanel(
 
 static Arduino_RGB_Display *gfx = new Arduino_RGB_Display(
   480, 480, rgb,
-  0, true,                  // rotation, auto_flush
+  2, true,                  // rotation=180°, auto_flush
   bus, GFX_NOT_DEFINED,
   st7701_type9_init_operations,
   sizeof(st7701_type9_init_operations)
