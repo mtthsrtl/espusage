@@ -28,7 +28,8 @@ bool loadConfig(AppConfig &c) {
   c.claude.accountId = prefs.getString("claude_acct", "");
   c.claudePlan = prefs.getString("claude_plan", "");
   c.brightness = prefs.getUChar("bright", 85);
-  c.refreshMinutes = constrain(prefs.getUShort("refresh", 5), (uint16_t)1, (uint16_t)1440);
+  // MQTT-only: refresh is seconds (default 15). Old minute key is ignored.
+  c.refreshSeconds = constrain(prefs.getUShort("refresh_s", 15), (uint16_t)5, (uint16_t)3600);
   c.warningPercent = prefs.getUChar("warn_pct", 70);
   c.criticalPercent = prefs.getUChar("crit_pct", 90);
   c.overpaceColor = prefs.getUInt("over_color", 0xDDF542) & 0xFFFFFF;
@@ -67,11 +68,11 @@ bool loadConfig(AppConfig &c) {
   c.bambu.verifyCode = prefs.getString("bambu_vcode", "");
   c.bambu.userId = prefs.getString("bambu_user", "");
   c.bambu.cloudToken = prefs.getString("bambu_token", "");
-  c.ha.enabled = prefs.getBool("ha_on", true);
+  c.ha.enabled = prefs.getBool("ha_on", false);
   c.ha.url = prefs.getString("ha_url", "http://192.168.178.110:8123");
   if (!c.ha.url.length()) c.ha.url = "http://192.168.178.110:8123";
   c.ha.token = prefs.getString("ha_tok", "");
-  c.mqtt.enabled = prefs.getBool("mqtt_on", false);
+  c.mqtt.enabled = prefs.getBool("mqtt_on", true);
   c.mqtt.discovery = prefs.getBool("mqtt_disc", true);
   c.mqtt.port = prefs.getUShort("mqtt_port", 1883);
   if (c.mqtt.port == 0) c.mqtt.port = 1883;
@@ -130,7 +131,7 @@ bool saveConfig(const AppConfig &c) {
   prefs.putString("claude_acct", c.claude.accountId);
   prefs.putString("claude_plan", c.claudePlan);
   prefs.putUChar("bright", c.brightness);
-  prefs.putUShort("refresh", constrain(c.refreshMinutes, (uint16_t)1, (uint16_t)1440));
+  prefs.putUShort("refresh_s", constrain(c.refreshSeconds, (uint16_t)5, (uint16_t)3600));
   prefs.putUChar("warn_pct", c.warningPercent); prefs.putUChar("crit_pct", c.criticalPercent);
   prefs.putUInt("over_color", c.overpaceColor & 0xFFFFFF); prefs.putUInt("warn_color", c.warningColor & 0xFFFFFF);
   prefs.putUInt("bg_color", c.backgroundColor & 0xFFFFFF);

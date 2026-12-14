@@ -33,7 +33,7 @@ static bool cursorFetchInclude30m = true;
 static uint32_t lastCursorFetchMs = 0, lastCodexFetchMs = 0, lastClaudeFetchMs = 0;
 static uint32_t cursorFailBackoffUntilMs = 0, codexFailBackoffUntilMs = 0, claudeFailBackoffUntilMs = 0;
 static uint8_t usageFetchRoundRobin = 0;
-static constexpr uint16_t kMinRefreshMinutes = 1;
+static constexpr uint16_t kMinRefreshSeconds = 5;
 static constexpr uint32_t kProviderFailBackoffMs = 180000UL;
 
 static bool isTransportFailStatus(const String &status) {
@@ -125,7 +125,7 @@ static void requestUsageRefresh() {
 static void paintUsageFromCache() {
   bool rotateSecondary = config.codex.enabled && config.codex.token.length() > 0 &&
                          config.claude.enabled && config.claude.token.length() > 0;
-  displayUpdate(cs, us, ls, rotateSecondary, config.warningPercent, config.criticalPercent, config.refreshMinutes);
+  displayUpdate(cs, us, ls, rotateSecondary, config.warningPercent, config.criticalPercent, config.refreshSeconds);
   webUpdateUsage(cs, us, ls);
 }
 
@@ -523,7 +523,7 @@ static HaDeviceMeta buildDeviceMeta() {
   meta.rssi = WiFi.RSSI();
   meta.displayMode = displayGetTouchDiagnostics().remainingView ? "remaining" : "used";
   meta.displayOn = displayIsOn();
-  meta.refreshMinutes = config.refreshMinutes;
+  meta.refreshSeconds = config.refreshSeconds;
   uint32_t newest = 0;
   if (us.receivedAtMs) newest = us.receivedAtMs;
   if (cs.receivedAtMs && cs.receivedAtMs > newest) newest = cs.receivedAtMs;
@@ -560,7 +560,7 @@ void setup(){
   Serial.printf("[config][nvs] MQTT: enabled=%s, host=%s, port=%u\n",config.mqtt.enabled?"yes":"no",config.mqtt.host.c_str(),config.mqtt.port);
   Serial.printf("[config][nvs] HA usage: enabled=%s, url=%s, token=%s\n",config.ha.enabled?"yes":"no",config.ha.url.c_str(),config.ha.token.length()?"stored":"missing");
   Serial.printf("[config][nvs] Display off time: %s, %02u:%02u-%02u:%02u Europe/Berlin\n",config.displayOffEnabled?"enabled":"disabled",config.displayOffFromMinutes/60,config.displayOffFromMinutes%60,config.displayOffUntilMinutes/60,config.displayOffUntilMinutes%60);
-  Serial.printf("[config][nvs] refresh=%umin, auto_reboot=%s/%uh\n",config.refreshMinutes,config.automaticRebootEnabled?"on":"off",config.automaticRebootHours);
+  Serial.printf("[config][nvs] refresh=%us, auto_reboot=%s/%uh\n",config.refreshSeconds,config.automaticRebootEnabled?"on":"off",config.automaticRebootHours);
   bool connected=connectWifi();
   displayBegin(config);
   displaySetViewHandler([](const char *screen) { return handleViewChange(screen); });
@@ -576,7 +576,7 @@ void setup(){
     Serial.println("[usage][cache] Showing last-good snapshots until live refresh");
   }
   bool rotateSecondary=config.codex.enabled&&config.codex.token.length()>0&&config.claude.enabled&&config.claude.token.length()>0;
-  displayUpdate(cs,us,ls,rotateSecondary,config.warningPercent,config.criticalPercent,config.refreshMinutes);
+  displayUpdate(cs,us,ls,rotateSecondary,config.warningPercent,config.criticalPercent,config.refreshSeconds);
   // Defer Bambu cloud MQTT — a blocking TLS connect right after boot wedges HTTP :80.
   bambu.configure(config.bambu);bambu.setActive(false);
   shelly.configure(config.shelly);shelly.setActive(config.shelly.enabled);
@@ -611,21 +611,22 @@ void setup(){
     paintUsageFromCache();
   });
   haMqttOnAiUsage([](char providerKey, const UsageSnapshot &snap) {
+    // Called from haMqttLoop (not the PubSub callback) so NVS/LVGL is safe.
     if (providerKey == 'c' && config.cursor.enabled) {
       us = snap;
       usageCacheSaveProvider('c', us);
       lastCursorFetchMs = millis();
     } else if (providerKey == 'x' && config.codex.enabled) {
       cs = snap;
-      usageCacheSaveProvider('x', cs);
-      lastCodexFetchMs = millis();
       updateCodexPace(cs);
       applyCodexCreditsFallback(cs);
+      usageCacheSaveProvider('x', cs);
+      lastCodexFetchMs = millis();
     } else if (providerKey == 'l' && config.claude.enabled) {
       ls = snap;
+      updateClaudePace(ls);
       usageCacheSaveProvider('l', ls);
       lastClaudeFetchMs = millis();
-      updateClaudePace(ls);
     } else {
       return;
     }
@@ -668,8 +669,8 @@ void loop(){
   }
   if (webOtaBusy()) return;
   if (WiFi.status() == WL_CONNECTED) {
-    const uint16_t refreshMin = config.refreshMinutes < kMinRefreshMinutes ? kMinRefreshMinutes : config.refreshMinutes;
-    const uint32_t interval = (uint32_t)refreshMin * 60000UL;
+    const uint16_t refreshSec = config.refreshSeconds < kMinRefreshSeconds ? kMinRefreshSeconds : config.refreshSeconds;
+    const uint32_t interval = (uint32_t)refreshSec * 1000UL;
     auto backoffDone = [](uint32_t untilMs) {
       return !untilMs || (int32_t)(millis() - untilMs) >= 0;
     };
@@ -678,39 +679,24 @@ void loop(){
                            ((forcedUsageMask & 0x1) || !lastCursorFetchMs || millis() - lastCursorFetchMs > interval);
     const bool dueCodex = backoffDone(codexFailBackoffUntilMs) &&
                           ((forcedUsageMask & 0x2) || !lastCodexFetchMs || millis() - lastCodexFetchMs > interval);
-    // fromHASS: never fall back to Cursor/Codex/Claude HTTPS — that wedges the web UI.
-    // MQTT AI-usage subscribe is the preferred ingest; treat it like HA push-only.
-    const bool haMode = config.ha.enabled || config.mqtt.enabled;
+    // MQTT-only AI usage: never hit HA HTTP or Cursor/Codex/Claude HTTPS.
+    const bool mqttMode = config.mqtt.enabled && config.mqtt.host.length() > 0;
     const bool bootGrace = millis() < 12000UL;
-    // ClaudeProvider enforces a 10‑min min-interval (and longer 429 backoff).
-    // Don't call fetch just to get a soft "deferred" that used to paint as 429 COOLDOWN.
-    // Only clear once we actually fetch — calling this every loop while forcedUsageMask
-    // is held (boot grace / HA path) floods Serial and wedges HTTP.
     const bool claudeForced = (forcedUsageMask & 0x4) != 0;
     const bool dueClaude = backoffDone(claudeFailBackoffUntilMs) &&
                            (claudeForced || !ClaudeProvider::cooldownRemainingMs()) &&
                            (claudeForced || !lastClaudeFetchMs || millis() - lastClaudeFetchMs > interval);
     const bool usageDue = dueCursor || dueCodex || dueClaude || forcedUsageMask;
-    if (haMode && usageDue && !bootGrace && !config.mqtt.enabled && !haUsageConfigured(config)) {
-      if (config.cursor.enabled) { us.provider = "Cursor"; us.status = "HA token missing"; }
-      if (config.codex.enabled) { cs.provider = "Codex"; cs.status = "HA token missing"; }
-      if (config.claude.enabled) { ls.provider = "Claude"; ls.status = "HA token missing"; }
-      lastCursorFetchMs = lastCodexFetchMs = lastClaudeFetchMs = millis();
-      forcedUsageMask = 0;
-      paintUsageFromCache();
-      didUsageFetch = true;
-    } else if (haMode && usageDue && !bootGrace && (config.mqtt.enabled || haUsageConfigured(config))) {
-      // Panel→HA HTTP panic/reboots (~12s after boot) on this UniFi path.
-      // Keep NVS/LAN-push/MQTT cache; refresh via MQTT ai-usage/+/json or POST /api/ha/push.
-      loopWatchTick("usage-hass-pushonly");
-      static bool loggedPushOnly = false;
-      if (!loggedPushOnly) {
-        loggedPushOnly = true;
-        Serial.println(config.mqtt.enabled
-                           ? "[usage] MQTT ingest: skip Cursor/Codex/Claude HTTPS (ai-usage/+/json)"
-                           : "[usage][hass] push-only: skip panel→HA fetch (use /api/ha/push)");
+    if (mqttMode && usageDue && !bootGrace) {
+      loopWatchTick("usage-mqtt");
+      static bool loggedMqttOnly = false;
+      if (!loggedMqttOnly) {
+        loggedMqttOnly = true;
+        Serial.println("[usage] MQTT-only: skip HA HTTP and provider HTTPS (ai-usage/+/json)");
       }
-      auto markPushWait = [](UsageSnapshot &cached, const char *providerName, bool enabled) {
+      // Resubscribe pulls retained JSON every refresh tick (keeps all three providers fresh).
+      haMqttResubscribeAiUsage();
+      auto markMqttWait = [](UsageSnapshot &cached, const char *providerName, bool enabled) {
         if (!enabled) {
           cached = UsageSnapshot();
           cached.provider = providerName;
@@ -719,17 +705,17 @@ void loop(){
         }
         if (cached.ok) return;
         cached.provider = providerName;
-        cached.status = "waiting for HA push";
+        cached.status = "waiting for MQTT";
       };
-      markPushWait(us, "Cursor", config.cursor.enabled);
-      markPushWait(cs, "Codex", config.codex.enabled);
-      markPushWait(ls, "Claude", config.claude.enabled);
+      markMqttWait(us, "Cursor", config.cursor.enabled);
+      markMqttWait(cs, "Codex", config.codex.enabled);
+      markMqttWait(ls, "Claude", config.claude.enabled);
       lastCursorFetchMs = lastCodexFetchMs = lastClaudeFetchMs = millis();
       forcedUsageMask = 0;
       paintUsageFromCache();
       haMqttPublish(us, cs, ls, buildDeviceMeta());
       didUsageFetch = true;
-    } else if (!haMode && (dueCursor || dueCodex || dueClaude)) {
+    } else if (!mqttMode && (dueCursor || dueCodex || dueClaude)) {
       auto afterProvider = [&]() {
         paintUsageFromCache();
         haMqttPublish(us, cs, ls, buildDeviceMeta());

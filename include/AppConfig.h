@@ -24,13 +24,13 @@ struct BambuConfig {
 };
 
 struct HaUsageConfig {
-  bool enabled = true;
+  bool enabled = false;  // deprecated: AI usage is MQTT-only
   String url = "http://192.168.178.110:8123";
   String token;
 };
 
 struct MqttConfig {
-  bool enabled = false;
+  bool enabled = true;
   bool discovery = true;
   uint16_t port = 1883;
   String host = "192.168.178.110";
@@ -79,7 +79,7 @@ struct AppConfig {
   String tokenApiKey;
   bool codexCreditsFallback = false;
   uint8_t brightness = 85;
-  uint16_t refreshMinutes = 5;
+  uint16_t refreshSeconds = 15;
   uint8_t warningPercent = 70;
   uint8_t criticalPercent = 90;
   uint32_t overpaceColor = 0xDDF542;

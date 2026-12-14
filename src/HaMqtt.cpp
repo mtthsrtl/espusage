@@ -5,6 +5,7 @@
 #include <WiFi.h>
 #include <ArduinoJson.h>
 #include <strings.h>
+#include <string.h>
 
 struct HaSensorMeta {
   const char *key;
@@ -24,7 +25,7 @@ static const HaSensorMeta SENSOR_META[] = {
   {"rssi", "WiFi RSSI", "dBm", "signal_strength", "measurement", false},
   {"display_mode", "Display Mode", nullptr, nullptr, nullptr, false},
   {"display_on", "Display On", nullptr, nullptr, nullptr, true},
-  {"refresh_minutes", "Refresh Interval", "min", nullptr, "measurement", false},
+  {"refresh_seconds", "Refresh Interval", "s", nullptr, "measurement", false},
   {"usage_age_ms", "Usage Age", "ms", nullptr, "measurement", false},
   {"version", "Firmware Version", nullptr, nullptr, nullptr, false},
 
@@ -103,6 +104,27 @@ static uint32_t lastConnectAttemptMs = 0;
 static uint32_t connectBackoffMs = 2000;
 static AiUsageMqttHandler aiUsageHandler = nullptr;
 static bool subscribedAiUsage = false;
+static uint32_t connectedAtMs = 0;
+// PubSubClient drops further publishes if the callback does NVS/LVGL work.
+// Stash raw payloads here; apply after mqtt.loop() returns.
+static constexpr size_t kAiPayloadMax = 1536;
+static char aiPendingPayload[3][kAiPayloadMax];
+static uint16_t aiPendingLen[3] = {0, 0, 0};
+static volatile uint8_t aiPendingMask = 0;
+
+static int aiIndexForKey(char key) {
+  if (key == 'c') return 0;
+  if (key == 'x') return 1;
+  if (key == 'l') return 2;
+  return -1;
+}
+
+static const char *aiNameForIndex(int idx) {
+  if (idx == 0) return "cursor";
+  if (idx == 1) return "codex";
+  if (idx == 2) return "claude";
+  return "";
+}
 
 static String nodeId() {
   String host = cfg && cfg->hostname.length() ? cfg->hostname : "espusage";
@@ -130,7 +152,7 @@ static char providerKeyFromName(const char *name) {
 
 static void handleAiUsageMessage(char *topic, byte *payload, unsigned int length) {
   if (!topic || !payload || !length) return;
-  // Expected: ai-usage/<provider>/json
+  // Expected: ai-usage/<provider>/json — keep this callback tiny.
   String t(topic);
   if (!t.startsWith("ai-usage/") || !t.endsWith("/json")) return;
   int first = t.indexOf('/');
@@ -138,24 +160,43 @@ static void handleAiUsageMessage(char *topic, byte *payload, unsigned int length
   if (first < 0 || second < 0) return;
   String provider = t.substring(first + 1, second);
   char key = providerKeyFromName(provider.c_str());
-  if (!key) return;
-
-  JsonDocument doc;
-  DeserializationError err = deserializeJson(doc, payload, length);
-  if (err) {
-    Serial.printf("[mqtt][ai] JSON parse fail %s: %s\n", topic, err.c_str());
+  int idx = aiIndexForKey(key);
+  if (idx < 0) return;
+  if (length >= kAiPayloadMax) {
+    Serial.printf("[mqtt][ai] drop %s: payload %u too large\n", topic, length);
     return;
   }
-  JsonObjectConst root = doc.as<JsonObjectConst>();
-  if (root.isNull()) return;
+  memcpy(aiPendingPayload[idx], payload, length);
+  aiPendingPayload[idx][length] = 0;
+  aiPendingLen[idx] = (uint16_t)length;
+  aiPendingMask |= (uint8_t)(1u << idx);
+}
 
-  UsageSnapshot snap;
-  if (!haUsageApplyMqttJson(provider.c_str(), root, snap)) {
-    Serial.printf("[mqtt][ai] map miss %s\n", topic);
-    return;
+static void drainAiUsagePending() {
+  if (!aiPendingMask || !aiUsageHandler) return;
+  uint8_t mask = aiPendingMask;
+  aiPendingMask = 0;
+  for (int idx = 0; idx < 3; ++idx) {
+    if (!(mask & (1u << idx))) continue;
+    const char *provider = aiNameForIndex(idx);
+    JsonDocument doc;
+    DeserializationError err = deserializeJson(doc, aiPendingPayload[idx], aiPendingLen[idx]);
+    if (err) {
+      Serial.printf("[mqtt][ai] JSON parse fail %s: %s\n", provider, err.c_str());
+      continue;
+    }
+    JsonObjectConst root = doc.as<JsonObjectConst>();
+    if (root.isNull()) continue;
+    UsageSnapshot snap;
+    if (!haUsageApplyMqttJson(provider, root, snap)) {
+      Serial.printf("[mqtt][ai] map miss %s\n", provider);
+      continue;
+    }
+    Serial.printf("[mqtt][ai] %s ok=%d p=%.1f s=%.1f status=%s\n", provider, (int)snap.ok,
+                  snap.primary.usedPercent, snap.secondary.usedPercent, snap.status.c_str());
+    char key = providerKeyFromName(provider);
+    if (key) aiUsageHandler(key, snap);
   }
-  Serial.printf("[mqtt][ai] %s ok=%d status=%s\n", provider.c_str(), (int)snap.ok, snap.status.c_str());
-  if (aiUsageHandler) aiUsageHandler(key, snap);
 }
 
 static void subscribeAiUsage() {
@@ -198,6 +239,7 @@ static bool ensureConnected() {
   }
   connectBackoffMs = 2000;
   subscribedAiUsage = false;
+  connectedAtMs = millis();
   mqtt.publish(willTopic.c_str(), "online", true);
   discoveryDone = false;
   subscribeAiUsage();
@@ -288,6 +330,9 @@ void haMqttLoop() {
   if (!cfg || !cfg->mqtt.enabled || !cfg->mqtt.host.length()) return;
   if (!ensureConnected()) return;
   mqtt.loop();
+  drainAiUsagePending();
+  // Let retain AI-usage messages settle before flooding discovery publishes.
+  if (!discoveryDone && connectedAtMs && (millis() - connectedAtMs) < 4000UL) return;
   if (!discoveryDone || (millis() - lastDiscoveryMs > 1800000UL)) publishDiscoveryAll();
 }
 
@@ -312,5 +357,12 @@ void haMqttPublish(const UsageSnapshot &cursor, const UsageSnapshot &codex, cons
 }
 
 void haMqttOnAiUsage(AiUsageMqttHandler handler) { aiUsageHandler = handler; }
+
+void haMqttResubscribeAiUsage() {
+  if (!mqtt.connected()) return;
+  mqtt.unsubscribe("ai-usage/+/json");
+  subscribedAiUsage = false;
+  subscribeAiUsage();
+}
 
 bool haMqttConnected() { return mqtt.connected(); }

@@ -12,7 +12,7 @@ struct HaDeviceMeta {
   int32_t rssi = 0;
   String displayMode = "used";
   bool displayOn = true;
-  uint16_t refreshMinutes = 5;
+  uint16_t refreshSeconds = 15;
   uint32_t usageAgeMs = 0;
   String version;
 };

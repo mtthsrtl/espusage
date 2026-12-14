@@ -12,4 +12,5 @@ void haMqttLoop();
 void haMqttPublish(const UsageSnapshot &cursor, const UsageSnapshot &codex, const UsageSnapshot &claude,
                    const HaDeviceMeta &device);
 void haMqttOnAiUsage(AiUsageMqttHandler handler);
+void haMqttResubscribeAiUsage();
 bool haMqttConnected();

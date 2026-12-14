@@ -33,7 +33,7 @@ size_t haBuildSensors(JsonDocument &out, const UsageSnapshot &cursor, const Usag
   root["rssi"] = device.rssi;
   root["display_mode"] = device.displayMode;
   root["display_on"] = device.displayOn;
-  root["refresh_minutes"] = device.refreshMinutes;
+  root["refresh_seconds"] = device.refreshSeconds;
   root["usage_age_ms"] = device.usageAgeMs;
   root["version"] = device.version;
 
@@ -106,7 +106,7 @@ void haFilterPrefix(const JsonDocument &all, JsonDocument &out, const char *pref
 void haFilterDevice(const JsonDocument &all, JsonDocument &out) {
   static const char *keys[] = {
       "ready", "ip", "hostname", "uptime_ms", "free_heap", "rssi", "display_mode",
-      "display_on", "refresh_minutes", "usage_age_ms", "version"};
+      "display_on", "refresh_seconds", "usage_age_ms", "version"};
   out.clear();
   JsonObject dst = out.to<JsonObject>();
   JsonObjectConst src = all.as<JsonObjectConst>();

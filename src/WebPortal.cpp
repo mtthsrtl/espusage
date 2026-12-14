@@ -421,16 +421,6 @@ ready · usage_age_ms · version · hostname · ip</pre>
 <form method=post action=/api/config>
 <div class=settings-grid>
 
-<section class="panel panel-general"><span class=chip>Home Assistant</span><h2>LLMUsage aus Home Assistant</h2>
-<p class=lead>Branch <code>fromHASS</code>: Cursor, Codex und Claude kommen als Sensoren von HA — keine direkten Provider-APIs. Long-Lived Token in HA unter Profil → Sicherheit.</p>
-<label class=check><input type=checkbox name=ha_on checked> Usage über Home Assistant</label>
-<label>Home-Assistant-URL</label>
-<input name=ha_url value="http://192.168.178.110:8123" autocomplete=off placeholder="http://192.168.178.110:8123">
-<label>Long-Lived Access Token</label>
-<input class=secret name=ha_tok autocomplete=off spellcheck=false>
-<p class=hint>Sensoren: <code>sensor.cursor_usage_*</code>, <code>sensor.openai_usage_matthias_ertl_gmail_com_plus_*</code>, <code>sensor.claude_usage_matthias_pro_*</code>. Provider-Tokens unten nur als Fallback, wenn HA aus ist.</p>
-</section>
-
 <section class="panel panel-general"><span class=chip>AI · Codex</span><h2>Codex (ChatGPT)</h2>
 <p class=lead>Zeigt 5-Stunden- und Wochenlimit. Token kommt von deinem PC und läuft ab — bei Auth-Fehlern erneut syncen.</p>
 <label class=check><input type=checkbox name=codex_on> Codex aktiv</label>
@@ -521,9 +511,9 @@ ready · usage_age_ms · version · hostname · ip</pre>
 <div class=row><div><label>Abfrage alle … Sekunden</label><input name=power_poll type=number min=5 max=600 value=15></div><div><label>Kanal</label><input name=power_ch type=number min=0 max=3 value=0></div></div>
 </section>
 
-<section class="panel panel-general"><span class=chip>Home Assistant</span><h2>MQTT</h2>
-<p class=lead>Primär: AI-Usage von HA abonnieren (<code>ai-usage/{claude,codex,cursor}/json</code> am Broker). Optional: flache Sensoren zurück publishen + Discovery. Fallback bleibt <code>/api/ha/push</code>.</p>
-<label class=check><input type=checkbox name=mqtt_on> MQTT aktiv (Subscribe + optional Publish)</label>
+<section class="panel panel-general"><span class=chip>Home Assistant</span><h2>MQTT (AI-Usage)</h2>
+<p class=lead>Einzige Usage-Quelle: Broker-Topics <code>ai-usage/{claude,codex,cursor}/json</code> (Retain). Kein Panel→HA-HTTP und keine Provider-HTTPS-Abfrage mehr. Optional: flache Sensoren zurück publishen + Discovery.</p>
+<label class=check><input type=checkbox name=mqtt_on checked> MQTT aktiv</label>
 <label class=switch><input type=checkbox name=mqtt_disc checked><span>Home-Assistant MQTT Discovery (Publish)</span></label>
 <label>Broker-Host</label>
 <input name=mqtt_host autocomplete=off placeholder="192.168.178.110" value="192.168.178.110">
@@ -577,7 +567,7 @@ ready · usage_age_ms · version · hostname · ip</pre>
 <h3>Gerät &amp; Abfrage</h3>
 <label>Hostname (mDNS)</label>
 <input name=host value=espusage>
-<div class=row><div><label>Helligkeit %</label><input name=bright type=number min=1 max=100 value=85></div><div><label>Refresh alle … Minuten</label><input name=refresh type=number min=1 max=1440 value=5></div></div>
+<div class=row><div><label>Helligkeit %</label><input name=bright type=number min=1 max=100 value=85></div><div><label>Refresh alle … Sekunden</label><input name=refresh type=number min=5 max=3600 value=15></div></div>
 <p class=hint>Minimum 3 Minuten — kürzer keilt HTTPS/Touch auf dem ESP32.</p>
 <h3>Status-Schwellen (Verbrauch)</h3>
 <p class=hint>Wichtig: Critical und Warning beziehen sich auf den <strong>Verbrauch in %</strong>, nicht auf den Pace. Critical schlägt Warning, Warning schlägt Overpace. Sinnvolle Defaults: 70 / 90.</p>
@@ -628,8 +618,8 @@ function claudeGoogleLogin(){window.open('https://claude.ai/code','claude_login'
 async function loadUsage(){try{let r=await fetch('/api/usage'),u=await r.json();if(u.ready){renderCursor(u.cursor);renderCodex(u.codex);renderClaude(u.claude||{})}}catch(e){q('#cursorMain').textContent=q('#codexMain').textContent=q('#claudeMain').textContent='Nicht erreichbar'}}
 const hx=n=>'0x'+Number(n||0).toString(16).toUpperCase().padStart(2,'0');
 async function loadTouch(){try{let r=await fetch('/api/touch',{cache:'no-store'}),t=await r.json(),working=t.point_frames>0||t.tap_events>0;q('#touchMain').textContent=t.status;q('#touchMain').className='usage-main '+(working?'ok':'bad');q('#touchDetail').textContent=`Controller: ${t.controller}${t.address?' @ '+hx(t.address):''}\nI2C: SDA ${t.sda}, SCL ${t.scl} | Geräte: ${t.bus_devices}\nDisplay: 480×480\nLVGL callbacks: ${t.callback_calls} | Fallback: ${t.fallback_reads} | Polls: ${t.polls}\nGesten down/up/tap/toggle: ${t.down_events}/${t.up_events}/${t.tap_events}/${t.toggle_events}\nLetztes Event: ${t.last_event} @ ${t.last_event_ms} ms\nAnsicht: ${t.remaining_view?'Rest':'Verbrauch'} | Screen-Toggle zählt unter toggle`;}catch(e){q('#touchMain').textContent='Touch-Diagnose nicht verfügbar';q('#touchMain').className='usage-main bad'}}
-fetch('/api/status').then(r=>r.json()).then(s=>{if(s.setup_mode){document.body.classList.add('setup');q('#intro').textContent='Setup-Modus: WLAN wählen, dann speichern.';}else if(s.ssid){q('#manual').value=s.ssid}q('[name=ha_on]')&&(q('[name=ha_on]').checked=s.ha_enabled!==false);q('[name=ha_url]')&&(q('[name=ha_url]').value=s.ha_url||'http://192.168.178.110:8123');
-q('[name=codex_on]').checked=!!s.codex_configured;q('[name=codex_credits_fallback]').checked=!!s.codex_credits_fallback;q('[name=cursor_on]').checked=!!s.cursor_configured;q('[name=claude_on]').checked=!!s.claude_configured;q('[name=codex_url]').value=s.codex_endpoint||'';q('[name=cursor_url]').value=s.cursor_endpoint||'https://cursor.com/api/usage-summary';q('[name=bambu_on]').checked=!!s.bambu_configured;q('[name=bambu_mode]').value=s.bambu_mode||'cloud';q('[name=bambu_region]').value=s.bambu_region||'global';q('[name=bambu_serial]').value=s.bambu_serial||'';q('[name=bambu_host]').value=s.bambu_host||'';q('[name=bambu_acct]').value=s.bambu_account||'';q('[name=shelly_on]').checked=!!s.shelly_enabled;q('[name=shelly_srv]').value=s.shelly_server||'';q('[name=shelly_id]').value=s.shelly_id||'XB137192906598743';q('[name=shelly_mac]').value=s.shelly_mac||'7c:c6:b6:76:a9:57';q('[name=shelly_ok]').value=s.shelly_ok_max||32;q('[name=shelly_good]').value=s.shelly_good_max||40;q('[name=shelly_warn]').value=s.shelly_warn_max||45;q('[name=shelly_poll]').value=s.shelly_poll_seconds||60;q('[name=power_on]').checked=s.power_enabled!==false;q('[name=power_a1_ip]').value=s.power_a1_ip||'192.168.178.27';q('[name=power_a1_id]').value=s.power_a1_id||'e465b8b149b4';q('[name=power_dry_ip]').value=s.power_dry_ip||'192.168.178.197';q('[name=power_dry_id]').value=s.power_dry_id||'d0cf13c7fdc8';q('[name=power_poll]').value=s.power_poll_seconds||15;q('[name=power_ch]').value=s.power_channel||0;q('[name=mqtt_on]').checked=!!s.mqtt_enabled;q('[name=mqtt_disc]').checked=s.mqtt_discovery!==false;q('[name=mqtt_host]').value=s.mqtt_host||'';q('[name=mqtt_port]').value=s.mqtt_port||1883;q('[name=mqtt_prefix]').value=s.mqtt_prefix||'espusage';q('[name=mqtt_user]').value=s.mqtt_user||'';q('[name=display_style]').value=s.display_style||'panels';q('[name=display_mode]').value=s.display_mode||'used';q('[name=pace_indicator_color]').value=s.pace_indicator_color||'#FFFFFF';q('[name=pace_indicator_glow_color]').value=s.pace_indicator_glow_color||s.pace_indicator_color||'#FFFFFF';q('[name=pace_indicator_glow]').checked=!!s.pace_indicator_glow;q('[name=display_off_enabled]').checked=!!s.display_off_enabled;q('[name=display_off_from]').value=s.display_off_from||'22:00';q('[name=display_off_until]').value=s.display_off_until||'07:00';q('[name=automatic_reboot_enabled]').checked=!!s.automatic_reboot_enabled;q('[name=automatic_reboot_hours]').value=s.automatic_reboot_hours||2;q('[name=host]').value=s.hostname||'espusage';q('[name=bright]').value=s.brightness||85;q('[name=refresh]').value=s.refresh_minutes||5;q('[name=overpace_color]').value=s.overpace_color||'#DDF542';q('[name=warning_color]').value=s.warning_color||'#F0A020';q('[name=warning]').value=s.warning_percent||70;q('[name=critical]').value=s.critical_percent||90;q('[name=background_color]').value=s.background_color||'#000000';
+fetch('/api/status').then(r=>r.json()).then(s=>{if(s.setup_mode){document.body.classList.add('setup');q('#intro').textContent='Setup-Modus: WLAN wählen, dann speichern.';}else if(s.ssid){q('#manual').value=s.ssid}
+q('[name=codex_on]').checked=!!s.codex_configured;q('[name=codex_credits_fallback]').checked=!!s.codex_credits_fallback;q('[name=cursor_on]').checked=!!s.cursor_configured;q('[name=claude_on]').checked=!!s.claude_configured;q('[name=codex_url]').value=s.codex_endpoint||'';q('[name=cursor_url]').value=s.cursor_endpoint||'https://cursor.com/api/usage-summary';q('[name=bambu_on]').checked=!!s.bambu_configured;q('[name=bambu_mode]').value=s.bambu_mode||'cloud';q('[name=bambu_region]').value=s.bambu_region||'global';q('[name=bambu_serial]').value=s.bambu_serial||'';q('[name=bambu_host]').value=s.bambu_host||'';q('[name=bambu_acct]').value=s.bambu_account||'';q('[name=shelly_on]').checked=!!s.shelly_enabled;q('[name=shelly_srv]').value=s.shelly_server||'';q('[name=shelly_id]').value=s.shelly_id||'XB137192906598743';q('[name=shelly_mac]').value=s.shelly_mac||'7c:c6:b6:76:a9:57';q('[name=shelly_ok]').value=s.shelly_ok_max||32;q('[name=shelly_good]').value=s.shelly_good_max||40;q('[name=shelly_warn]').value=s.shelly_warn_max||45;q('[name=shelly_poll]').value=s.shelly_poll_seconds||60;q('[name=power_on]').checked=s.power_enabled!==false;q('[name=power_a1_ip]').value=s.power_a1_ip||'192.168.178.27';q('[name=power_a1_id]').value=s.power_a1_id||'e465b8b149b4';q('[name=power_dry_ip]').value=s.power_dry_ip||'192.168.178.197';q('[name=power_dry_id]').value=s.power_dry_id||'d0cf13c7fdc8';q('[name=power_poll]').value=s.power_poll_seconds||15;q('[name=power_ch]').value=s.power_channel||0;q('[name=mqtt_on]').checked=!!s.mqtt_enabled;q('[name=mqtt_disc]').checked=s.mqtt_discovery!==false;q('[name=mqtt_host]').value=s.mqtt_host||'';q('[name=mqtt_port]').value=s.mqtt_port||1883;q('[name=mqtt_prefix]').value=s.mqtt_prefix||'espusage';q('[name=mqtt_user]').value=s.mqtt_user||'';q('[name=display_style]').value=s.display_style||'panels';q('[name=display_mode]').value=s.display_mode||'used';q('[name=pace_indicator_color]').value=s.pace_indicator_color||'#FFFFFF';q('[name=pace_indicator_glow_color]').value=s.pace_indicator_glow_color||s.pace_indicator_color||'#FFFFFF';q('[name=pace_indicator_glow]').checked=!!s.pace_indicator_glow;q('[name=display_off_enabled]').checked=!!s.display_off_enabled;q('[name=display_off_from]').value=s.display_off_from||'22:00';q('[name=display_off_until]').value=s.display_off_until||'07:00';q('[name=automatic_reboot_enabled]').checked=!!s.automatic_reboot_enabled;q('[name=automatic_reboot_hours]').value=s.automatic_reboot_hours||2;q('[name=host]').value=s.hostname||'espusage';q('[name=bright]').value=s.brightness||85;q('[name=refresh]').value=s.refresh_seconds||15;q('[name=overpace_color]').value=s.overpace_color||'#DDF542';q('[name=warning_color]').value=s.warning_color||'#F0A020';q('[name=warning]').value=s.warning_percent||70;q('[name=critical]').value=s.critical_percent||90;q('[name=background_color]').value=s.background_color||'#000000';
 const setVal=(n,v)=>{const el=q(n);if(el&&v!=null)el.value=v};
 if(s.secrets_visible){
   setVal('[name=ha_tok]',s.ha_token);
@@ -708,7 +698,7 @@ static HaDeviceMeta currentDeviceMeta() {
   meta.rssi = isSetupMode ? 0 : WiFi.RSSI();
   meta.displayMode = displayGetTouchDiagnostics().remainingView ? "remaining" : "used";
   meta.displayOn = displayIsOn();
-  meta.refreshMinutes = cfg ? cfg->refreshMinutes : 5;
+  meta.refreshSeconds = cfg ? cfg->refreshSeconds : 15;
   uint32_t newest = 0;
   if (latestCursor.receivedAtMs) newest = latestCursor.receivedAtMs;
   if (latestCodex.receivedAtMs && latestCodex.receivedAtMs > newest) newest = latestCodex.receivedAtMs;
@@ -870,7 +860,7 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
    d["display_off_until"]=formatClockMinutes(cfg->displayOffUntilMinutes);
    d["automatic_reboot_enabled"]=cfg->automaticRebootEnabled;
    d["automatic_reboot_hours"]=cfg->automaticRebootHours;
-   d["brightness"]=cfg->brightness; d["refresh_minutes"]=cfg->refreshMinutes;
+   d["brightness"]=cfg->brightness; d["refresh_seconds"]=cfg->refreshSeconds; d["refresh_minutes"]=(cfg->refreshSeconds+59)/60;
    d["display_on"]=displayIsOn();
    d["warning_percent"]=cfg->warningPercent; d["critical_percent"]=cfg->criticalPercent;
    d["overpace_color"]=formatHtmlColor(cfg->overpaceColor); d["warning_color"]=formatHtmlColor(cfg->warningColor);
@@ -969,7 +959,7 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
    d["psram_free"]=ESP.getFreePsram();
    d["rssi"]=isSetupMode?0:WiFi.RSSI();
    d["ip"]=isSetupMode?WiFi.softAPIP().toString():WiFi.localIP().toString();
-   d["refresh_minutes"]=cfg?cfg->refreshMinutes:0;
+   d["refresh_seconds"]=cfg?cfg->refreshSeconds:0; d["refresh_minutes"]=cfg?(cfg->refreshSeconds+59)/60:0;
    d["wifi_connected"]=WiFi.status()==WL_CONNECTED;
    d["mqtt_enabled"]=cfg&&cfg->mqtt.enabled;
    d["mqtt_connected"]=haMqttConnected();
@@ -1053,30 +1043,14 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
      cfg->ha.url=url;
    }
    if(tok.length()) cfg->ha.token=tok;
-   cfg->ha.enabled=true;
+   cfg->ha.enabled=false;  // MQTT-only — session endpoint keeps token but does not enable HA fetch
    if(!saveConfig(*cfg)){server.send(500,"application/json","{\"ok\":false,\"error\":\"could not save HA session\"}");return;}
-   Serial.printf("[ha][nvs] Saved url=%s token=%s\n", cfg->ha.url.c_str(), cfg->ha.token.length()?"stored":"missing");
-   if(requestUsageRefresh) requestUsageRefresh();
-   server.send(200,"application/json","{\"ok\":true}");
+   Serial.printf("[ha][nvs] Saved url=%s token=%s (MQTT-only, HA fetch off)\n", cfg->ha.url.c_str(), cfg->ha.token.length()?"stored":"missing");
+   server.send(200,"application/json","{\"ok\":true,\"mqtt_only\":true}");
  });
  server.on("/api/ha/push",HTTP_POST,[]{
-   if(!isPrivateLanClient() && !authorizeSensitiveApi()) return;
-   String body=server.arg("plain"); body.trim();
-   if(!body.length()) body=server.arg("data");
-   if(!body.length()){server.send(400,"application/json","{\"ok\":false,\"error\":\"empty body\"}");return;}
-   JsonDocument doc;
-   DeserializationError err=deserializeJson(doc, body);
-   if(err){server.send(400,"application/json","{\"ok\":false,\"error\":\"invalid json\"}");return;}
-   JsonObjectConst root=doc.as<JsonObjectConst>();
-   UsageSnapshot cursor,codex,claude;
-   if(!haUsageApplyDocument(root,cursor,codex,claude)){
-     server.send(422,"application/json","{\"ok\":false,\"error\":\"no usage fields\"}");
-     return;
-   }
-   if(applyHaPush) applyHaPush(cursor,codex,claude);
-   else { latestCursor=cursor; latestCodex=codex; latestClaude=claude; hasUsageSnapshot=true; }
-   Serial.printf("[ha][push] Cursor reset=%s\n", cursor.primary.resetText.c_str());
-   server.send(200,"application/json","{\"ok\":true}");
+   // Disabled: AI usage is MQTT-only.
+   server.send(410,"application/json","{\"ok\":false,\"error\":\"HA push disabled; use MQTT ai-usage/+/json\"}");
  });
  server.on("/api/bambu/session",HTTP_POST,[]{
    // Trusted LAN helper: push a cloud session obtained on a PC (Cloudflare often blocks ESP login).
@@ -1287,8 +1261,9 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
  server.on("/api/wifi",HTTP_DELETE,[]{if(!eraseWifiConfig(*cfg)){server.send(500,"text/plain","Could not clear WiFi configuration.");return;}Serial.println("[wifi][nvs] WiFi credentials deleted; restarting into setup mode");restartAfterResponse("WiFi configuration deleted. Restarting...");});
  server.on("/api/config",HTTP_POST,[]{
    cfg->hostname=server.arg("host");
-   cfg->ha.enabled=server.hasArg("ha_on");
-   cfg->ha.url=server.arg("ha_url"); cfg->ha.url.trim();
+   // AI usage is MQTT-only — keep HA URL/token in NVS unused, force HA fetch off.
+   cfg->ha.enabled=false;
+   if(server.hasArg("ha_url")){ cfg->ha.url=server.arg("ha_url"); cfg->ha.url.trim(); }
    while(cfg->ha.url.endsWith("/"))cfg->ha.url.remove(cfg->ha.url.length()-1);
    if(!cfg->ha.url.length())cfg->ha.url="http://192.168.178.110:8123";
    String haTok=server.arg("ha_tok"); haTok.trim(); if(haTok.length())cfg->ha.token=haTok;
@@ -1354,7 +1329,7 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
    cfg->displayOffFromMinutes=offFrom; cfg->displayOffUntilMinutes=offUntil;
    cfg->automaticRebootEnabled=server.hasArg("automatic_reboot_enabled");
    cfg->automaticRebootHours=constrain(server.arg("automatic_reboot_hours").toInt(),1,168);
-   cfg->brightness=constrain(server.arg("bright").toInt(),1,100); cfg->refreshMinutes=constrain(server.arg("refresh").toInt(),1,1440);
+   cfg->brightness=constrain(server.arg("bright").toInt(),1,100); cfg->refreshSeconds=constrain(server.arg("refresh").toInt(),5,3600);
    cfg->warningPercent=constrain(server.arg("warning").toInt(),1,98); cfg->criticalPercent=constrain(server.arg("critical").toInt(),cfg->warningPercent+1,100);
    parseHtmlColor(server.arg("overpace_color"),cfg->overpaceColor); parseHtmlColor(server.arg("warning_color"),cfg->warningColor);
    parseHtmlColor(server.arg("background_color"),cfg->backgroundColor);

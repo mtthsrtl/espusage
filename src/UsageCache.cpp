@@ -124,7 +124,13 @@ static bool jsonToSnapshot(const String &json, const char *providerName, UsageSn
   out = UsageSnapshot();
   out.provider = providerName;
   out.ok = true;
-  out.status = "cached";
+  // Keep last live MQTT/HA status when present — avoid bogus STALE after reboot.
+  {
+    String savedStatus = doc["status"] | "cached";
+    out.status = (savedStatus.indexOf("MQTT") >= 0 || savedStatus.startsWith("online"))
+                     ? savedStatus
+                     : "cached";
+  }
   out.plan = doc["plan"] | "";
   out.updated = doc["updated"] | "";
   out.rateLimitReachedType = doc["rl"] | "";

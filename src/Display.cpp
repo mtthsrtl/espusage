@@ -197,7 +197,10 @@ static void updateProviderStatus(uint8_t provider, const UsageSnapshot &snapshot
     return;
   }
   uint32_t ageSeconds = snapshot.receivedAtMs ? (millis() - snapshot.receivedAtMs) / 1000 : 0;
-  bool stale = snapshot.status.startsWith("stale:") || ageSeconds >= staleAfterSeconds;
+  // MQTT retain feeds stay valid until the next message — no age-based STALE.
+  const bool mqttLive = snapshot.status.indexOf("MQTT") >= 0 || snapshot.status.startsWith("online");
+  bool stale = snapshot.status.startsWith("stale:") ||
+               (!mqttLive && !snapshot.status.equals("cached") && ageSeconds >= staleAfterSeconds);
   String text = stale
     ? "#F0A020 STALE - " + dataAge(ageSeconds, true) + "# - #45D597 ONLINE#"
     : "#777777 " + dataAge(ageSeconds, false) + "# - #45D597 ONLINE#";
@@ -1707,11 +1710,11 @@ const uint16_t *displayGetFramebuffer() {
 }
 
 void displayUpdate(const UsageSnapshot &codex, const UsageSnapshot &cursor, const UsageSnapshot &claude,
-                   bool rotateSecondary, uint8_t warningPercent, uint8_t criticalPercent, uint16_t refreshMinutes) {
+                   bool rotateSecondary, uint8_t warningPercent, uint8_t criticalPercent, uint16_t refreshSeconds) {
   (void)rotateSecondary;
   latestCodex = codex; latestCursor = cursor; latestClaude = claude;
   warningLevel = warningPercent; criticalLevel = criticalPercent;
-  staleAfterSeconds = max((uint32_t)120, (uint32_t)refreshMinutes * 60 + 90);
+  staleAfterSeconds = max((uint32_t)120, (uint32_t)refreshSeconds + 90);
   rowData[0] = cursor.primary; rowData[1] = cursor.secondary;
   rowStatus[0] = cursor.status; rowStatus[1] = cursor.status;
   rowData[2] = codex.primary; rowData[3] = codex.secondary;
