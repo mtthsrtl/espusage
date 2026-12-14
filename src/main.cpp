@@ -33,7 +33,7 @@ static bool cursorFetchInclude30m = true;
 static uint32_t lastCursorFetchMs = 0, lastCodexFetchMs = 0, lastClaudeFetchMs = 0;
 static uint32_t cursorFailBackoffUntilMs = 0, codexFailBackoffUntilMs = 0, claudeFailBackoffUntilMs = 0;
 static uint8_t usageFetchRoundRobin = 0;
-static constexpr uint16_t kMinRefreshMinutes = 3;
+static constexpr uint16_t kMinRefreshMinutes = 1;
 static constexpr uint32_t kProviderFailBackoffMs = 180000UL;
 
 static bool isTransportFailStatus(const String &status) {
