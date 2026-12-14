@@ -677,42 +677,28 @@ void loop(){
       paintUsageFromCache();
       didUsageFetch = true;
     } else if (haMode && haUsageConfigured(config) && usageDue && !bootGrace) {
-      loopWatchTick("usage-hass");
-      Serial.printf("[usage] Refreshing Home Assistant, heap=%u\n", (unsigned)ESP.getFreeHeap());
-      if (config.cursor.enabled) us.status = "loading";
-      if (config.codex.enabled) cs.status = "loading";
-      if (config.claude.enabled) ls.status = "loading";
-      paintUsageFromCache();
-      loopWatchPump();
-      UsageSnapshot freshCursor, freshCodex, freshClaude;
-      String haErr;
-      bool any = haUsageFetchAll(config, freshCursor, freshCodex, freshClaude, haErr);
-      auto applyHa = [](UsageSnapshot &cached, UsageSnapshot &fresh, bool enabled, char cacheKey) {
+      // Panel→HA HTTP panic/reboots (~12s after boot) on this UniFi path.
+      // Keep NVS/LAN-push cache; refresh only via POST /api/ha/push (or MQTT feed).
+      loopWatchTick("usage-hass-pushonly");
+      static bool loggedPushOnly = false;
+      if (!loggedPushOnly) {
+        loggedPushOnly = true;
+        Serial.println("[usage][hass] push-only: skip panel→HA fetch (use /api/ha/push)");
+      }
+      auto markPushWait = [](UsageSnapshot &cached, const char *providerName, bool enabled) {
         if (!enabled) {
           cached = UsageSnapshot();
-          cached.provider = fresh.provider;
+          cached.provider = providerName;
           cached.status = "disabled";
           return;
         }
-        if (fresh.ok) {
-          cached = fresh;
-          usageCacheSaveProvider(cacheKey, cached);
-        } else if (cached.ok) {
-          keepLastSnapshot(cached, fresh.status.length() ? fresh.status : "HA fetch failed");
-          // Keep HA billing/reset even when usage % is stale (Cursor cache said "unavailable").
-          if (fresh.primary.resetText.length()) cached.primary.resetText = fresh.primary.resetText;
-          if (fresh.secondary.resetText.length()) cached.secondary.resetText = fresh.secondary.resetText;
-          if (fresh.tertiary.resetText.length()) cached.tertiary.resetText = fresh.tertiary.resetText;
-          usageCacheSaveProvider(cacheKey, cached);
-        } else cached = fresh;
+        if (cached.ok) return;
+        cached.provider = providerName;
+        cached.status = "waiting for HA push";
       };
-      if (any) {
-        applyHa(us, freshCursor, config.cursor.enabled, 'c');
-        applyHa(cs, freshCodex, config.codex.enabled, 'x');
-        applyHa(ls, freshClaude, config.claude.enabled, 'l');
-      } else if (haErr.length()) {
-        Serial.printf("[usage][hass] %s\n", haErr.c_str());
-      }
+      markPushWait(us, "Cursor", config.cursor.enabled);
+      markPushWait(cs, "Codex", config.codex.enabled);
+      markPushWait(ls, "Claude", config.claude.enabled);
       lastCursorFetchMs = lastCodexFetchMs = lastClaudeFetchMs = millis();
       forcedUsageMask = 0;
       paintUsageFromCache();
