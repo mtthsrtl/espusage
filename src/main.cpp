@@ -29,6 +29,7 @@ size_t getArduinoLoopTaskStackSize() { return 32768; }
 
 static AppConfig config; static CodexProvider codex; static CursorProvider cursor; static ClaudeProvider claude; static BambuClient bambu; static ShellyClient shelly; static ShellyPowerClient power;
 static UsageSnapshot cs,us,ls; static uint32_t lastPrintUiMs=0; static bool usageRefreshRequested=false;
+static volatile bool mqttUsageDirty = false;
 static bool cursorFetchInclude30m = true;
 static uint32_t lastCursorFetchMs = 0, lastCodexFetchMs = 0, lastClaudeFetchMs = 0;
 static uint32_t cursorFailBackoffUntilMs = 0, codexFailBackoffUntilMs = 0, claudeFailBackoffUntilMs = 0;
@@ -612,29 +613,23 @@ void setup(){
   });
   if (config.mqtt.enabled) displaySetDataSource("MQTT");
   haMqttOnAiUsage([](char providerKey, const UsageSnapshot &snap) {
-    // Called from haMqttLoop (not the PubSub callback) so NVS/LVGL is safe.
+    // Called from haMqttLoop drain — update RAM only; one paint after haMqttLoop.
     if (providerKey == 'c' && config.cursor.enabled) {
       us = snap;
-      usageCacheSaveProvider('c', us);
       lastCursorFetchMs = millis();
     } else if (providerKey == 'x' && config.codex.enabled) {
       cs = snap;
       updateCodexPace(cs);
       applyCodexCreditsFallback(cs);
-      usageCacheSaveProvider('x', cs);
       lastCodexFetchMs = millis();
     } else if (providerKey == 'l' && config.claude.enabled) {
       ls = snap;
       updateClaudePace(ls);
-      usageCacheSaveProvider('l', ls);
       lastClaudeFetchMs = millis();
     } else {
       return;
     }
-    displaySetDataSource("MQTT");
-    displayPulseDataSource();
-    webUpdateUsage(cs, us, ls);
-    paintUsageFromCache();
+    mqttUsageDirty = true;
   });
   servicesReady = true;
   Serial.println("[boot] Web portal ready");
@@ -661,6 +656,19 @@ void loop(){
   }
   haMqttLoop();
   if (webOtaBusy()) return;
+  if (mqttUsageDirty) {
+    mqttUsageDirty = false;
+    displaySetDataSource("MQTT");
+    displayPulseDataSource();
+    paintUsageFromCache();
+    static uint32_t lastCacheSaveMs = 0;
+    if (millis() - lastCacheSaveMs > 60000UL) {
+      lastCacheSaveMs = millis();
+      if (us.ok) usageCacheSaveProvider('c', us);
+      if (cs.ok) usageCacheSaveProvider('x', cs);
+      if (ls.ok) usageCacheSaveProvider('l', ls);
+    }
+  }
 
   // Stagger provider HTTPS: at most one provider per loop tick so the screen
   // cannot freeze for a full Cursor+Codex+Claude chain (previously 30–60s).
@@ -697,8 +705,8 @@ void loop(){
         loggedMqttOnly = true;
         Serial.println("[usage] MQTT-only: skip HA HTTP and provider HTTPS (ai-usage/+/json)");
       }
-      // Resubscribe pulls retained JSON every refresh tick (keeps all three providers fresh).
-      haMqttResubscribeAiUsage();
+      // Light tick only: no resubscribe flood, no 73-topic republish (that froze the UI).
+      // Live updates arrive on the existing subscription; header age ticks in displayLoop.
       auto markMqttWait = [](UsageSnapshot &cached, const char *providerName, bool enabled) {
         if (!enabled) {
           cached = UsageSnapshot();
@@ -715,8 +723,8 @@ void loop(){
       markMqttWait(ls, "Claude", config.claude.enabled);
       lastCursorFetchMs = lastCodexFetchMs = lastClaudeFetchMs = millis();
       forcedUsageMask = 0;
+      // Soft repaint for elapsed/"noch …" timers — skip heavy MQTT discovery publish.
       paintUsageFromCache();
-      haMqttPublish(us, cs, ls, buildDeviceMeta());
       didUsageFetch = true;
     } else if (!mqttMode && (dueCursor || dueCodex || dueClaude)) {
       auto afterProvider = [&]() {
