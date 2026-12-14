@@ -56,6 +56,8 @@ void displayUpdate(const UsageSnapshot &codex, const UsageSnapshot &cursor, cons
                    bool rotateCodexClaude, uint8_t warningPercent, uint8_t criticalPercent, uint16_t refreshSeconds);
 void displayUpdatePrint(const BambuStatus &status);
 void displaySetNetwork(const String &text, bool connected);
+void displaySetDataSource(const char *source);
+void displayPulseDataSource();
 TouchDiagnostics displayGetTouchDiagnostics();
 const uint16_t *displayGetFramebuffer();
 

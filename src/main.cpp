@@ -610,6 +610,7 @@ void setup(){
     lastCursorFetchMs = lastCodexFetchMs = lastClaudeFetchMs = millis();
     paintUsageFromCache();
   });
+  if (config.mqtt.enabled) displaySetDataSource("MQTT");
   haMqttOnAiUsage([](char providerKey, const UsageSnapshot &snap) {
     // Called from haMqttLoop (not the PubSub callback) so NVS/LVGL is safe.
     if (providerKey == 'c' && config.cursor.enabled) {
@@ -630,6 +631,8 @@ void setup(){
     } else {
       return;
     }
+    displaySetDataSource("MQTT");
+    displayPulseDataSource();
     webUpdateUsage(cs, us, ls);
     paintUsageFromCache();
   });

@@ -65,6 +65,10 @@ static String rowNames[METRIC_COUNT] = {
 static const char *columnNames[METRIC_COUNT] = {"CUR", "OTH", "5H", "WK", "5H", "WK"};
 static UsageWindow rowData[METRIC_COUNT];
 static String rowStatus[METRIC_COUNT], networkAddress;
+static String networkIpText;
+static String dataSourceText;
+static bool networkConnected = false;
+static uint32_t sourcePulseUntilMs = 0;
 static UsageSnapshot latestCodex, latestCursor, latestClaude;
 static bool availableView = false;
 static DisplayScreen activeScreen = DisplayScreen::Usage;
@@ -120,6 +124,7 @@ static bool columnDesign = false;
 static uint32_t staleAfterSeconds = 390, lastStatusRefreshMs = 0;
 
 static lv_color_t C(uint32_t value) { return lv_color_hex(value); }
+static void refreshNetworkLabels();
 
 static String dataAge(uint32_t seconds, bool compact) {
   if (seconds < 60) return String(seconds) + "S";
@@ -1354,6 +1359,10 @@ void displayLoop() {
       }
     }
   }
+  if (sourcePulseUntilMs && (int32_t)(millis() - sourcePulseUntilMs) >= 0) {
+    sourcePulseUntilMs = 0;
+    refreshNetworkLabels();
+  }
   if (millis() - lastStatusRefreshMs >= 1000) {
     lastStatusRefreshMs = millis();
     // Age/status labels only — avoid a forced full-screen refr_now every second
@@ -1395,16 +1404,40 @@ bool displayConsumeTouchActivity() {
   return activity;
 }
 
-void displaySetNetwork(const String &text, bool connected) {
-  networkAddress = connected ? text : "";
+static void refreshNetworkLabels() {
+  const bool pulsing = sourcePulseUntilMs && (int32_t)(millis() - sourcePulseUntilMs) < 0;
+  String shown;
+  if (dataSourceText.length()) {
+    shown = dataSourceText;
+    if (networkIpText.length()) shown += " ";
+  }
+  shown += networkIpText.length() ? networkIpText : (networkConnected ? "…" : "STARTING");
+  networkAddress = networkConnected ? networkIpText : "";
+  const uint32_t color = !networkConnected ? 0xF2A93B : (pulsing ? 0xFFFFFF : 0x45D597);
   if (networkLabel) {
-    lv_label_set_text(networkLabel, text.c_str());
-    lv_obj_set_style_text_color(networkLabel, C(connected ? 0x45D597 : 0xF2A93B), 0);
+    lv_label_set_text(networkLabel, shown.c_str());
+    lv_obj_set_style_text_color(networkLabel, C(color), 0);
   }
   if (printNetworkLabel) {
-    lv_label_set_text(printNetworkLabel, text.c_str());
-    lv_obj_set_style_text_color(printNetworkLabel, C(connected ? 0x45D597 : 0xF2A93B), 0);
+    lv_label_set_text(printNetworkLabel, shown.c_str());
+    lv_obj_set_style_text_color(printNetworkLabel, C(color), 0);
   }
+}
+
+void displaySetNetwork(const String &text, bool connected) {
+  networkIpText = text;
+  networkConnected = connected;
+  refreshNetworkLabels();
+}
+
+void displaySetDataSource(const char *source) {
+  dataSourceText = source && source[0] ? String(source) : String();
+  refreshNetworkLabels();
+}
+
+void displayPulseDataSource() {
+  sourcePulseUntilMs = millis() + 380;
+  refreshNetworkLabels();
 }
 
 bool displaySetScreen(DisplayScreen screen) {
