@@ -679,7 +679,8 @@ void loop(){
     const bool dueCodex = backoffDone(codexFailBackoffUntilMs) &&
                           ((forcedUsageMask & 0x2) || !lastCodexFetchMs || millis() - lastCodexFetchMs > interval);
     // fromHASS: never fall back to Cursor/Codex/Claude HTTPS — that wedges the web UI.
-    const bool haMode = config.ha.enabled;
+    // MQTT AI-usage subscribe is the preferred ingest; treat it like HA push-only.
+    const bool haMode = config.ha.enabled || config.mqtt.enabled;
     const bool bootGrace = millis() < 12000UL;
     // ClaudeProvider enforces a 10‑min min-interval (and longer 429 backoff).
     // Don't call fetch just to get a soft "deferred" that used to paint as 429 COOLDOWN.
@@ -690,7 +691,7 @@ void loop(){
                            (claudeForced || !ClaudeProvider::cooldownRemainingMs()) &&
                            (claudeForced || !lastClaudeFetchMs || millis() - lastClaudeFetchMs > interval);
     const bool usageDue = dueCursor || dueCodex || dueClaude || forcedUsageMask;
-    if (haMode && usageDue && !bootGrace && !haUsageConfigured(config)) {
+    if (haMode && usageDue && !bootGrace && !config.mqtt.enabled && !haUsageConfigured(config)) {
       if (config.cursor.enabled) { us.provider = "Cursor"; us.status = "HA token missing"; }
       if (config.codex.enabled) { cs.provider = "Codex"; cs.status = "HA token missing"; }
       if (config.claude.enabled) { ls.provider = "Claude"; ls.status = "HA token missing"; }
@@ -698,14 +699,16 @@ void loop(){
       forcedUsageMask = 0;
       paintUsageFromCache();
       didUsageFetch = true;
-    } else if (haMode && haUsageConfigured(config) && usageDue && !bootGrace) {
+    } else if (haMode && usageDue && !bootGrace && (config.mqtt.enabled || haUsageConfigured(config))) {
       // Panel→HA HTTP panic/reboots (~12s after boot) on this UniFi path.
-      // Keep NVS/LAN-push cache; refresh only via POST /api/ha/push (or MQTT feed).
+      // Keep NVS/LAN-push/MQTT cache; refresh via MQTT ai-usage/+/json or POST /api/ha/push.
       loopWatchTick("usage-hass-pushonly");
       static bool loggedPushOnly = false;
       if (!loggedPushOnly) {
         loggedPushOnly = true;
-        Serial.println("[usage][hass] push-only: skip panel→HA fetch (use /api/ha/push)");
+        Serial.println(config.mqtt.enabled
+                           ? "[usage] MQTT ingest: skip Cursor/Codex/Claude HTTPS (ai-usage/+/json)"
+                           : "[usage][hass] push-only: skip panel→HA fetch (use /api/ha/push)");
       }
       auto markPushWait = [](UsageSnapshot &cached, const char *providerName, bool enabled) {
         if (!enabled) {
