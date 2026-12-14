@@ -69,6 +69,7 @@ static String networkIpText;
 static String dataSourceText;
 static bool networkConnected = false;
 static uint32_t sourcePulseUntilMs = 0;
+static uint32_t latestUsageAtMs = 0;
 static UsageSnapshot latestCodex, latestCursor, latestClaude;
 static bool availableView = false;
 static DisplayScreen activeScreen = DisplayScreen::Usage;
@@ -203,15 +204,11 @@ static void updateProviderStatus(uint8_t provider, const UsageSnapshot &snapshot
   }
   uint32_t ageSeconds = snapshot.receivedAtMs ? (millis() - snapshot.receivedAtMs) / 1000 : 0;
   // MQTT retain feeds stay valid until the next message — no age-based STALE.
+  // Data age is shown once in the top network line (before MQTT), not per provider.
   const bool mqttLive = snapshot.status.indexOf("MQTT") >= 0 || snapshot.status.startsWith("online");
   bool stale = snapshot.status.startsWith("stale:") ||
                (!mqttLive && !snapshot.status.equals("cached") && ageSeconds >= staleAfterSeconds);
-  // Compact age after ONLINE (muted) — e.g. "ONLINE · 12s", not a loud "0S - ONLINE".
-  String age = dataAge(ageSeconds, true);
-  age.toLowerCase();
-  String text = stale
-    ? "#F0A020 STALE# #666B73 · " + age + "#"
-    : "#45D597 ONLINE# #666B73 · " + age + "#";
+  String text = stale ? "#F0A020 STALE#" : "#45D597 ONLINE#";
   lv_label_set_recolor(providerStatusLabels[provider], true);
   lv_label_set_text(providerStatusLabels[provider], text.c_str());
 }
@@ -1372,6 +1369,7 @@ void displayLoop() {
     // Age/status labels only — avoid a forced full-screen refr_now every second
     // (that power spike lined up with HTTPS refresh and rebooted the board).
     updateProviderStatuses();
+    refreshNetworkLabels();  // tick the single header age (before MQTT)
   }
 }
 void displaySetBrightness(uint8_t value) {
@@ -1410,21 +1408,41 @@ bool displayConsumeTouchActivity() {
 
 static void refreshNetworkLabels() {
   const bool pulsing = sourcePulseUntilMs && (int32_t)(millis() - sourcePulseUntilMs) < 0;
-  String shown;
-  if (dataSourceText.length()) {
-    shown = dataSourceText;
-    if (networkIpText.length()) shown += " ";
+  String age;
+  if (latestUsageAtMs) {
+    age = dataAge((millis() - latestUsageAtMs) / 1000, true);
+    age.toLowerCase();
   }
-  shown += networkIpText.length() ? networkIpText : (networkConnected ? "…" : "STARTING");
+  // Single compact age before source: "12s MQTT 192.168.178.123" (no leading space).
+  String shown;
+  auto appendPart = [&](const String &part) {
+    if (!part.length()) return;
+    if (shown.length()) shown += " ";
+    shown += part;
+  };
+  appendPart(age);
+  appendPart(dataSourceText);
+  appendPart(networkIpText.length() ? networkIpText : (networkConnected ? String("…") : String("STARTING")));
   networkAddress = networkConnected ? networkIpText : "";
-  const uint32_t color = !networkConnected ? 0xF2A93B : (pulsing ? 0xFFFFFF : 0x45D597);
   if (networkLabel) {
-    lv_label_set_text(networkLabel, shown.c_str());
-    lv_obj_set_style_text_color(networkLabel, C(color), 0);
+    if (pulsing || !networkConnected || !age.length()) {
+      lv_label_set_recolor(networkLabel, false);
+      lv_label_set_text(networkLabel, shown.c_str());
+      lv_obj_set_style_text_color(networkLabel, C(!networkConnected ? 0xF2A93B : (pulsing ? 0xFFFFFF : 0x45D597)), 0);
+    } else {
+      // Muted age, green source+IP.
+      String colored = "#8B939E " + age + "# #45D597";
+      if (dataSourceText.length()) colored += " " + dataSourceText;
+      if (networkIpText.length()) colored += " " + networkIpText;
+      colored += "#";
+      lv_label_set_recolor(networkLabel, true);
+      lv_label_set_text(networkLabel, colored.c_str());
+    }
   }
   if (printNetworkLabel) {
+    lv_label_set_recolor(printNetworkLabel, false);
     lv_label_set_text(printNetworkLabel, shown.c_str());
-    lv_obj_set_style_text_color(printNetworkLabel, C(color), 0);
+    lv_obj_set_style_text_color(printNetworkLabel, C(!networkConnected ? 0xF2A93B : (pulsing ? 0xFFFFFF : 0x45D597)), 0);
   }
 }
 
@@ -1752,6 +1770,14 @@ void displayUpdate(const UsageSnapshot &codex, const UsageSnapshot &cursor, cons
   latestCodex = codex; latestCursor = cursor; latestClaude = claude;
   warningLevel = warningPercent; criticalLevel = criticalPercent;
   staleAfterSeconds = max((uint32_t)120, (uint32_t)refreshSeconds + 90);
+  {
+    uint32_t newest = 0;
+    if (claude.receivedAtMs > newest) newest = claude.receivedAtMs;
+    if (codex.receivedAtMs > newest) newest = codex.receivedAtMs;
+    if (cursor.receivedAtMs > newest) newest = cursor.receivedAtMs;
+    if (newest) latestUsageAtMs = newest;
+  }
+  refreshNetworkLabels();
   rowData[0] = claude.primary; rowData[1] = claude.secondary;
   rowStatus[0] = claude.status; rowStatus[1] = claude.status;
   rowData[2] = codex.primary; rowData[3] = codex.secondary;
