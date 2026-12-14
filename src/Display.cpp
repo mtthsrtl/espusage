@@ -16,6 +16,12 @@ static lv_color_t *drawMemory;
 
 static constexpr uint8_t TOUCH_SDA = 19;
 static constexpr uint8_t TOUCH_SCL = 45;
+static constexpr uint8_t kBacklightPin = 38;
+static constexpr uint8_t kBacklightPwmChannel = 0;
+static constexpr uint32_t kBacklightPwmFreqHz = 150;
+static constexpr uint8_t kBacklightPwmBits = 8;
+static uint8_t lastOnBrightness = 85;
+static bool backlightPwmReady = false;
 static constexpr uint8_t GT911_PRIMARY_ADDRESS = 0x5D;
 static constexpr uint8_t GT911_SECONDARY_ADDRESS = 0x14;
 static constexpr uint16_t GT911_SWITCHES = 0x804D;
@@ -1223,7 +1229,15 @@ void displayBegin(const AppConfig &config) {
   // Bring up the board's independent GT911 bus before the RGB peripheral.
   // This also gives a useful boot-time probe even if LVGL never sees a press.
   touchBegin();
-  pinMode(38, OUTPUT); digitalWrite(38, HIGH); gfx->begin(10000000); gfx->fillScreen(BLACK);
+  // 150 Hz PWM backlight (GPIO 38). Digital on/off alone looked like flicker when
+  // brightness was stuck at 1% and the panel lost RGB refresh during long stalls.
+  if (!backlightPwmReady) {
+    ledcSetup(kBacklightPwmChannel, kBacklightPwmFreqHz, kBacklightPwmBits);
+    ledcAttachPin(kBacklightPin, kBacklightPwmChannel);
+    backlightPwmReady = true;
+  }
+  displaySetBrightness(config.brightness ? config.brightness : 85);
+  gfx->begin(10000000); gfx->fillScreen(BLACK);
   lv_init(); drawMemory = (lv_color_t *)heap_caps_malloc(480 * 32 * sizeof(lv_color_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   lv_disp_draw_buf_init(&drawBuf, drawMemory, nullptr, 480 * 32);
   static lv_disp_drv_t displayDriver; lv_disp_drv_init(&displayDriver); displayDriver.hor_res = 480; displayDriver.ver_res = 480;
@@ -1349,12 +1363,25 @@ void displayLoop() {
   }
 }
 void displaySetBrightness(uint8_t value) {
-  displayBacklightOn = value > 0;
-  digitalWrite(38, displayBacklightOn ? HIGH : LOW);
+  if (!backlightPwmReady) {
+    ledcSetup(kBacklightPwmChannel, kBacklightPwmFreqHz, kBacklightPwmBits);
+    ledcAttachPin(kBacklightPin, kBacklightPwmChannel);
+    backlightPwmReady = true;
+  }
+  if (value > 0) {
+    lastOnBrightness = constrain(value, 1, 100);
+    displayBacklightOn = true;
+    // Map 1..100 → 25..255 so "on" is never an almost-black duty cycle.
+    uint32_t duty = 25 + ((uint32_t)lastOnBrightness * 230) / 100;
+    ledcWrite(kBacklightPwmChannel, duty);
+  } else {
+    displayBacklightOn = false;
+    ledcWrite(kBacklightPwmChannel, 0);
+  }
 }
 
 bool displayTogglePower() {
-  displaySetBrightness(displayBacklightOn ? 0 : 1);
+  displaySetBrightness(displayBacklightOn ? 0 : lastOnBrightness);
   return displayBacklightOn;
 }
 

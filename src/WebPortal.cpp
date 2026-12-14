@@ -1256,6 +1256,24 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
    JsonDocument d; d["ok"]=true; d["display_on"]=on; d["state"]=on?"on":"off";
    String s; serializeJson(d,s); server.sendHeader("Cache-Control","no-store"); server.send(200,"application/json",s);
  };
+ server.on("/api/display/brightness",HTTP_POST,[]{
+   if(!cfg){server.send(500,"application/json","{\"ok\":false,\"error\":\"config unavailable\"}");return;}
+   if(!isPrivateLanClient() && !authorizeSensitiveApi()) return;
+   int value = server.hasArg("value") ? server.arg("value").toInt() : server.arg("bright").toInt();
+   value = constrain(value, 1, 100);
+   cfg->brightness = (uint8_t)value;
+   if(!saveConfig(*cfg)){server.send(500,"application/json","{\"ok\":false,\"error\":\"nvs\"}");return;}
+   displaySetBrightness(cfg->brightness);
+   JsonDocument d; d["ok"]=true; d["brightness"]=cfg->brightness; d["display_on"]=displayIsOn();
+   String s; serializeJson(d,s); server.sendHeader("Cache-Control","no-store"); server.send(200,"application/json",s);
+ });
+ server.on("/api/display/on",HTTP_POST,[]{
+   if(!cfg){server.send(500,"application/json","{\"ok\":false,\"error\":\"config unavailable\"}");return;}
+   cfg->displayOffEnabled=false;
+   saveConfig(*cfg);
+   displaySetBrightness(cfg->brightness ? cfg->brightness : 85);
+   server.send(200,"application/json","{\"ok\":true,\"display_on\":true}");
+ });
  server.on("/api/display/toggle",HTTP_GET,handleDisplayPowerToggle);
  server.on("/api/display/toggle",HTTP_POST,handleDisplayPowerToggle);
  server.on("/api/health",HTTP_GET,[]{server.send(200,"application/json","{\"ok\":true}");});
