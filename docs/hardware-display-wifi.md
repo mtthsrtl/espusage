@@ -1,6 +1,6 @@
 # GUITION 4848S040 — Display, Touch, Wi‑Fi & Betriebserkenntnisse
 
-Referenz aus dem Projekt **espusage** (Firmware-Branch `fromHASS`, Stand ~0.13.0.10).  
+Referenz aus dem Projekt **espusage** (Firmware-Branch `fromHASS`, Stand ~0.13.0.16).  
 Ziel: zweites ESP32‑S3‑Panel‑Projekt mit denselben Hardware‑Annahmen aufsetzen können.
 
 ---
@@ -156,40 +156,105 @@ OTA schaltet die Helligkeit oft auf 0 (schwarz); bei Abort muss Backlight wieder
 
 ---
 
-## 4. Touch (GT911) — Details & Fallen
+## 4. Touch (GT911) — Ansteuerung (Copy‑Paste‑Referenz)
 
-### Bus
+Kein Fertig‑Driver wie „Goodix“-Lib — eigener Poll‑Pfad in `src/Display.cpp` (`touchBegin` / `readTouch`), an LVGL als Pointer‑Indev gehängt.
 
-- `Wire.begin(19, 45)`, Clock **50 kHz**, Timeout 50 ms.
-- Pullups auf SDA/SCL vor `Wire.begin`.
-- Adressen probe: **0x5D** (primär), **0x14** (sekundär). Boot‑Log zeigt oft beide auf dem Bus‑Scan.
-- Poll alle **16 ms**.
-- Register‑Select und Data‑Read = **getrennte** I²C‑Transaktionen.
-- Ready‑Flag (`0x814E` Bit 0x80) zuerst acknowledgen (`write 0`), dann Point‑Buffer (`0x814F`) lesen.
+### Hardware
 
-### Koordinaten
+| Item | Wert |
+|---|---|
+| Controller | **GT911** |
+| SDA / SCL | **GPIO 19 / 45** (eigener I²C‑Bus, nicht der Display‑Bus) |
+| INT / RST | **nicht verdrahtet** in dieser Firmware |
+| Verboten | GPIO **41/42** = SD‑Card — nie als Touch‑Reset |
 
-- Panel/Framebuffer **nicht** rotiert.
-- Touch‑Rohdaten brauchen **180°‑Transform**:
-  - `displayX = 479 - rawX`
-  - `displayY = 479 - rawY`
+### Bus‑Init (`touchBegin`)
 
-### Gesten (unabhängig von LVGL Hit‑Test)
+```cpp
+pinMode(19, INPUT_PULLUP);
+pinMode(45, INPUT_PULLUP);
+Wire.begin(19, 45);
+Wire.setClock(50000);   // 50 kHz — zuverlässiger als 100/400 kHz auf diesem Board
+Wire.setTimeOut(50);
+// optional: voller Bus‑Scan 0x01..0x7E
+// Probe: 0x5D zuerst, sonst 0x14
+```
 
-- Short tap **35–650 ms** → z. B. USED/REMAINING Toggle.
-- Long press ~900 ms (LVGL `long_press_time`).
-- Bei ausgeschaltetem Backlight: erster Touch = **nur Wake** (kein Mode‑Toggle).
+Boot‑Scan sieht oft **beide** Adressen `0x14` und `0x5D`. Nutze die, die Register `0x804D` (SWITCHES) beantwortet.
+
+### Register (16‑bit, Big‑Endian Pointer)
+
+| Reg | Name | Nutzung |
+|---|---|---|
+| `0x804D` | SWITCHES | Probe / Presence |
+| `0x8048` | MAX_VALUES | raw Width/Height (4 Bytes LE) |
+| `0x814E` | TOUCH_STATE | Bit7 = buffer ready, Bit0..2 = touch count |
+| `0x814F` | FIRST_POINT | Point‑Buffer (8 Byte/Touch + Key) |
+
+**I²C‑Protokoll (kritisch):** Register‑Select und Read als **zwei getrennte** Transaktionen (`endTransmission(true)`), **kein** Repeated‑Start — sonst antworten manche Board‑Revisionen nicht.
+
+```text
+WRITE: [addr][reg_hi][reg_lo]  STOP
+READ:  [addr][… data …]        STOP
+```
+
+Write eines Bytes: `[reg_hi][reg_lo][value]`.
+
+### Poll‑Schleife (LVGL `read_cb`, ~alle 16 ms)
+
+1. `TOUCH_STATE` lesen → `ready = state & 0x80`, `count = state & 0x07`.
+2. Wenn ready: **sofort** `TOUCH_STATE = 0` schreiben (ACK / Buffer freigeben).
+3. Wenn `1 ≤ count ≤ 5`: `count*8+1` Bytes ab `0x814F` lesen.
+4. Erster Punkt: `x = points[1]|(points[2]<<8)`, `y = points[3]|(points[4]<<8)`.
+5. An LVGL: `data->point`, `data->state = PR/REL`.
+
+Bei 8 aufeinanderfolgenden State‑Read‑Fails: Adresse verwerfen, alle 2 s neu proben.
+
+### Koordinaten / Rotation (Stand 0.13.0.16)
+
+- Display: `Arduino_RGB_Display` **rotation = 2** (180°).
+- Touch‑Rohwerte passen in diesem Setup **direkt** zum LVGL‑Raum:
+  - `x = constrain(rawX, 0, 479)`
+  - `y = constrain(rawY, 0, 479)`
+- **Kein** `479 - raw` mehr (das galt nur bei rotation=0).
+
+Wenn du die Display‑Rotation änderst, Touch‑Mapping neu kalibrieren.
+
+### Gesten (zusätzlich zu LVGL)
+
+| Geste | Aktion in espusage |
+|---|---|
+| Short tap **35–650 ms** | USED/REMAINING‑Toggle (eigene Flag, nicht nur LVGL‑Hit) |
+| Long press ~**900 ms** | LVGL `long_press_time` |
+| Touch bei Backlight aus | nur **Wake**, kein Toggle |
+
+### Einbindung in LVGL
+
+```cpp
+touchBegin();                    // vor gfx->begin()
+// …
+lv_indev_drv_t indev;
+lv_indev_drv_init(&indev);
+indev.type = LV_INDEV_TYPE_POINTER;
+indev.read_cb = readTouch;
+indev.long_press_time = 900;
+lv_indev_drv_register(&indev);
+```
+
+Boot‑Reihenfolge: **Touch‑Bus zuerst**, dann Backlight, dann `gfx->begin`, dann LVGL.
 
 ### Diagnose
 
-- Live: `GET /api/touch` (I²C‑Scan, Adresse, Poll‑Zähler, Gesten, Koordinaten).
-- Nach OTA oft ohne Serial debuggbar.
+- Serial: `[touch][i2c]`, `[touch][gt911]`, `[touch][gesture]`
+- HTTP: `GET /api/touch` — Adresse, Bus‑Scan, Polls, Gesten, letzte Koordinaten
+- Hinweis `0x40` auf dem Bus → mögliche **GSL3680**‑Variante (kein GT911‑Protokoll)
 
 ### Software‑Reset vs. Peripherie
 
-Nach `ESP.restart()` (OTA/Config) können RGB/Touch in kaputtem Zustand hängen.  
-Lösung in Firmware: bei `ESP_RST_SW` sofort **100 ms deep sleep** → echter Peripheral‑Reset; nächster Boot `ESP_RST_DEEPSLEEP`.  
-Folge: OTA wirkt wie **zwei** kurze Boots, bis das Web‑Portal wieder da ist.
+Nach `ESP.restart()` (OTA/Config) können RGB/Touch hängen.  
+Firmware: bei `ESP_RST_SW` → **100 ms deep sleep** → echter Peripheral‑Reset (`ESP_RST_DEEPSLEEP`).  
+OTA wirkt daher wie **zwei** kurze Boots, bis HTTP wieder da ist.
 
 ---
 
