@@ -485,81 +485,107 @@ static void maintainWifi(){
         wifiLivenessFails++;
         Serial.printf("[wifi][liveness] broker unreachable (fail=%u/3)\n",wifiLivenessFails);
         if(wifiLivenessFails>=3){
-          Serial.println("[wifi][liveness] zombie STA — quick reconnect");
+          Serial.println("[wifi][liveness] zombie STA — force recovery (no AutoReconnect fight)");
           wifiLivenessFails=0;
           haMqttOnLinkDown();
-          // Keep wifiWasConnected true so link-down path runs; retry in 2s.
-          wifiLostEvent=true;
+          wifiWasConnected=false;
+          wifiLostEvent=false;
+          if(!wifiLostSinceMs) wifiLostSinceMs=millis();
+          wifiStableSinceMs=0;
           wifiReconnectBackoffMs=2000UL;
-          wifiNextReconnectMs=millis()+2000UL;
-          WiFi.setAutoReconnect(true);
-          WiFi.reconnect();
+          wifiNextReconnectMs=millis(); // immediate scheduled attempt
+          WiFi.setAutoReconnect(false);
+          WiFi.disconnect(false,false);
         }
       }
     }
     return;
   }
 
-  if(wifiWasConnected || wifiLostEvent){
-    wifiWasConnected=false;wifiLostEvent=false;
-    wifiLivenessFails=0;
-    wifiStableSinceMs=0;
-    if(!wifiLostSinceMs) wifiLostSinceMs=millis();
-    // Pause Bambu TLS immediately — otherwise connect() blocks recovery for hours.
-    bambu.setActive(false);
-    shelly.setActive(false);
-    power.setActive(false);
-    startupNetworkConnected=false;
-    startupNetworkText="WIFI LOST";
-    displaySetNetwork(startupNetworkText,false);
-    haMqttOnLinkDown();
-    if(!httpTransportCoolingDown()) httpTransportTrip("wifi-lost");
-    // Immediate soft reconnect + short backoff (old behavior that recovered faster).
-    wifiReconnectBackoffMs=2000UL;
-    wifiNextReconnectMs=millis()+500UL;
-    WiFi.setAutoReconnect(true);
-    WiFi.reconnect();
-    Serial.printf("[wifi][station] Link down, reason=%u — pause Bambu/Shelly, reconnect now\n",
-                  lastDisconnectReason);
-    return;
+  // --- STA down ---
+  wifiStableSinceMs=0;
+  if(!wifiLostSinceMs) wifiLostSinceMs=millis();
+
+  // CRITICAL: disconnect storms (reason 8 ASSOC_LEAVE + 202 AUTH_FAIL) used to
+  // re-enter this block every event, reset backoff, call WiFi.reconnect(), and
+  // starve the hard radio-reset path for hours. Only the *first* drop does setup.
+  const bool firstDrop=wifiWasConnected;
+  if(firstDrop || wifiLostEvent){
+    wifiWasConnected=false;
+    wifiLostEvent=false;
+    if(firstDrop){
+      wifiLivenessFails=0;
+      bambu.setActive(false);
+      shelly.setActive(false);
+      power.setActive(false);
+      startupNetworkConnected=false;
+      startupNetworkText="WIFI LOST";
+      displaySetNetwork(startupNetworkText,false);
+      haMqttOnLinkDown();
+      if(!httpTransportCoolingDown()) httpTransportTrip("wifi-lost");
+      wifiReconnectBackoffMs=3000UL;
+      wifiReconnectFailures=0;
+      wifiNextReconnectMs=millis()+500UL;
+      // We own recovery — stack AutoReconnect + our begin() = thrash (reason 8 loop).
+      WiFi.setAutoReconnect(false);
+      Serial.printf("[wifi][station] Link down, reason=%u — pause Bambu/Shelly, controlled recovery\n",
+                    lastDisconnectReason);
+    }
+    // Storm events while already recovering: ignore (reason already logged by onEvent).
+  }
+
+  const uint32_t downFor=millis()-wifiLostSinceMs;
+  // Last resort: clean reboot recovers UniFi sticky/auth storms that soft reset never clears.
+  if(downFor>=8UL*60UL*1000UL){
+    Serial.printf("[wifi][station] Down %lus — ESP.restart() as last resort\n",
+                  (unsigned long)(downFor/1000UL));
+    delay(200);
+    ESP.restart();
   }
 
   if(wifiNextReconnectMs && (int32_t)(millis()-wifiNextReconnectMs)<0) return;
   wifiNextReconnectMs=millis()+wifiReconnectBackoffMs;
-  if(!wifiLostSinceMs) wifiLostSinceMs=millis();
 
-  const uint32_t downFor=millis()-wifiLostSinceMs;
   Serial.printf("[wifi][station] Reconnect attempt (backoff=%lus, fails=%u, down=%lus, reason=%u)\n",
                 (unsigned long)(wifiReconnectBackoffMs/1000UL),wifiReconnectFailures,
                 (unsigned long)(downFor/1000UL),lastDisconnectReason);
   WiFi.setSleep(false);
-  WiFi.setAutoReconnect(true);
-  // Every 3rd fail, or every ~45s once down >60s: full radio reset (UniFi sticky client).
+  WiFi.setAutoReconnect(false);
+
+  // Escalate: begin → disconnect+begin → radio OFF. Never call WiFi.reconnect() here —
+  // that raced AutoReconnect and caused endless reason=8 ASSOC_LEAVE storms.
   static uint32_t lastHardResetMs=0;
-  const bool timedHard=downFor>=60000UL && (!lastHardResetMs || millis()-lastHardResetMs>=45000UL);
+  const bool authFail=lastDisconnectReason==202 || lastDisconnectReason==15 ||
+                      lastDisconnectReason==204 || lastDisconnectReason==201;
+  const bool timedHard=downFor>=30000UL && (!lastHardResetMs || millis()-lastHardResetMs>=30000UL);
   const bool hardReset=(wifiReconnectFailures>0 && (wifiReconnectFailures%3)==0) || timedHard;
   if(hardReset){
     lastHardResetMs=millis();
-    Serial.println("[wifi][station] Radio reset (WIFI_OFF→STA)");
+    // AUTH_FAIL / handshake: longer radio quiet so UniFi drops the sticky client.
+    const uint16_t offMs=authFail?2000:1000;
+    Serial.printf("[wifi][station] Radio reset WIFI_OFF %ums (reason=%u down=%lus)\n",
+                  offMs,lastDisconnectReason,(unsigned long)(downFor/1000UL));
+    WiFi.disconnect(true,false);
+    delay(50);
     WiFi.mode(WIFI_OFF);
-    delay(300);
+    delay(offMs);
     WiFi.mode(WIFI_STA);
     WiFi.setSleep(false);
-    WiFi.setAutoReconnect(true);
+    WiFi.setAutoReconnect(false);
     WiFi.setTxPower(WIFI_POWER_19_5dBm);
     WiFi.setHostname(config.hostname.c_str());
     WiFi.begin(config.wifiSsid.c_str(),config.wifiPassword.c_str());
-  }else if(wifiReconnectFailures>=1){
+  }else{
     WiFi.disconnect(false,false);
     delay(50);
     WiFi.begin(config.wifiSsid.c_str(),config.wifiPassword.c_str());
-  }else{
-    WiFi.reconnect();
   }
   if(wifiReconnectFailures<250) wifiReconnectFailures++;
-  // 2s → 4s → 8s → 16s → cap 20s while recovering.
-  if(wifiReconnectBackoffMs<20000UL) wifiReconnectBackoffMs=wifiReconnectBackoffMs*2;
-  if(wifiReconnectBackoffMs>20000UL) wifiReconnectBackoffMs=20000UL;
+  // 3s → 6s → 9s → cap 12s — calm enough for UniFi, fast enough to recover.
+  if(wifiReconnectBackoffMs<12000UL){
+    wifiReconnectBackoffMs+=3000UL;
+    if(wifiReconnectBackoffMs>12000UL) wifiReconnectBackoffMs=12000UL;
+  }
 }
 
 static bool connectWifi(){
@@ -575,7 +601,18 @@ static bool connectWifi(){
     if(event==ARDUINO_EVENT_WIFI_STA_DISCONNECTED){
       lastDisconnectReason=info.wifi_sta_disconnected.reason;
       wifiLostEvent=true;
-      Serial.printf("[wifi][station] Disconnected, reason=%u\n",lastDisconnectReason);
+      // Rate-limit: disconnect storms previously flooded serial + starved the loop.
+      static uint32_t lastLogMs=0;
+      static uint16_t suppressed=0;
+      uint32_t now=millis();
+      if(!lastLogMs || now-lastLogMs>=2000UL){
+        if(suppressed) Serial.printf("[wifi][station] Disconnected, reason=%u (+%u suppressed)\n",
+                                     lastDisconnectReason,suppressed);
+        else Serial.printf("[wifi][station] Disconnected, reason=%u\n",lastDisconnectReason);
+        lastLogMs=now;suppressed=0;
+      }else{
+        suppressed++;
+      }
     }else if(event==ARDUINO_EVENT_WIFI_STA_GOT_IP){
       Serial.println("[wifi][station] GOT_IP");
     }

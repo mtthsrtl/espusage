@@ -4,6 +4,7 @@
 #include "providers/HttpJson.h"
 #include <Arduino.h>
 #include <Arduino_GFX_Library.h>
+#include <WiFi.h>
 #include <Wire.h>
 #include <lvgl.h>
 #include <time.h>
@@ -1321,11 +1322,16 @@ static void touchHealAfterStall() {
   const bool longNoFrame = touchPointFrames == 0
                              ? (now > 45000UL)
                              : (touchLastFrameMs && (now - touchLastFrameMs) > 45000UL);
-  // Only react to *new* stalls — maxGapMs is sticky and was reprobing forever.
+  // Only react to *new* stalls. Never heal on transport cool-down alone —
+  // wifi-lost trips cool-down and was causing endless GT911 reprobes.
+  // Skip entirely while STA is down so I2C doesn't fight radio recovery.
+  if (WiFi.status() != WL_CONNECTED) {
+    lastSeenStallCount = loopWatchStallCount();
+    return;
+  }
   const bool stalled = loopWatchStallCount() > lastSeenStallCount;
-  const bool cooling = httpTransportCoolingDown();
   lastSeenStallCount = loopWatchStallCount();
-  if (!longNoFrame || (!stalled && !cooling)) return;
+  if (!longNoFrame || !stalled) return;
 
   lastHealMs = now;
   Serial.println("[touch][gt911] Reprobe after TLS/UI stall");

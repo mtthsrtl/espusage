@@ -432,9 +432,10 @@ bool BambuClient::ensureCloudAuth(bool forceLogin) {
 }
 
 void BambuClient::connect() {
-  if (!configured || WiFi.status() != WL_CONNECTED) return;
+  if (!configured || !wantActive) return;
+  if (WiFi.status() != WL_CONNECTED || WiFi.localIP()[0] == 0) return;
   // Weak WiFi + blocking TLS MQTT was freezing the whole UI ("NO DATA" + hung screen).
-  if (WiFi.RSSI() != 0 && WiFi.RSSI() < -85) {
+  if (WiFi.RSSI() != 0 && WiFi.RSSI() < -82) {
     latest.status = "wifi too weak for mqtt";
     return;
   }
@@ -467,7 +468,7 @@ void BambuClient::connect() {
   mqttClient.setBufferSize(32768);
   mqttClient.setKeepAlive(30);
   // Keep short: PubSubClient connect is synchronous and starves LVGL/web.
-  mqttClient.setSocketTimeout(3);
+  mqttClient.setSocketTimeout(2);
 
   const char *host = config.mode == 1
                          ? (config.region == 1 ? "cn.mqtt.bambulab.com" : "us.mqtt.bambulab.com")
@@ -616,6 +617,10 @@ void BambuClient::handleMessage(const char *topic, const uint8_t *payload, unsig
 
 void BambuClient::loop() {
   if (!wantActive) return;
+  if (WiFi.status() != WL_CONNECTED || WiFi.localIP()[0] == 0) {
+    if (mqttClient.connected()) disconnect();
+    return;
+  }
   if (!mqttClient.connected()) {
     latest.connected = false;
     connect();
