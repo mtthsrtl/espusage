@@ -1431,37 +1431,38 @@ static void refreshMqttLinkBadge() {
     age = dataAge((millis() - latestUsageAtMs) / 1000, true);
     age.toLowerCase();
   }
-  // ASCII only — Montserrat 12 has no ellipsis glyph (showed as □).
-  String text = !networkConnected ? "WIFI" : (mqttLinkConnected ? "MQTT OK" : "NO MQTT");
+  // Short ASCII — gap between USED and IP is only ~70px; "MQTT OK 0s" does not fit.
+  String text = !networkConnected ? "WIFI" : (mqttLinkConnected ? "OK" : "DOWN");
   if (age.length()) {
     text += " ";
     text += age;
   }
   uint32_t bg = !networkConnected ? 0x3A2A12 : (mqttLinkConnected ? 0x143528 : 0x3A2A12);
   uint32_t fg = !networkConnected ? 0xF2A93B : (mqttLinkConnected ? 0xC8F5E6 : 0xF2A93B);
+  constexpr lv_coord_t kPadX = 7;
+  const lv_coord_t badgeW = headerTextWidth(text.c_str()) + kPadX * 2;
+
   lv_obj_clear_flag(mqttLinkBadge, LV_OBJ_FLAG_HIDDEN);
   lv_label_set_text(mqttLinkBadge, text.c_str());
   lv_obj_set_style_text_color(mqttLinkBadge, C(fg), 0);
   lv_obj_set_style_bg_color(mqttLinkBadge, C(bg), 0);
   lv_obj_set_style_bg_opa(mqttLinkBadge, LV_OPA_COVER, 0);
-  lv_obj_update_layout(mqttLinkBadge);
-  const lv_coord_t badgeW = lv_obj_get_width(mqttLinkBadge);
 
-  // Absolute geometry: don't trust get_x() on ALIGN_* widgets (was clamping to the right edge).
   const char *modeText = modeLabel ? lv_label_get_text(modeLabel) : "USED";
-  const lv_coord_t modeW = headerTextWidth(modeText);
-  const lv_coord_t modeLeft = (480 - modeW) / 2;
-  const lv_coord_t modeRight = modeLeft + modeW;
+  const lv_coord_t modeW = headerTextWidth(modeText ? modeText : "USED");
+  const lv_coord_t modeRight = (480 + modeW) / 2;
 
   const String ipShown = networkIpText.length() ? networkIpText
                        : (networkConnected ? String("...") : String("STARTING"));
-  const lv_coord_t ipW = headerTextWidth(ipShown.c_str());
-  const lv_coord_t ipLeft = 480 - 16 - ipW;
+  const lv_coord_t ipLeft = 480 - 16 - headerTextWidth(ipShown.c_str());
 
-  lv_coord_t x = modeRight + (ipLeft - modeRight - badgeW) / 2;
-  if (x < modeRight + 6) x = modeRight + 6;
-  if (x + badgeW > ipLeft - 6) x = ipLeft - badgeW - 6;
-  if (x < 8) x = 8;
+  const lv_coord_t gapLeft = modeRight + 8;
+  const lv_coord_t gapRight = ipLeft - 8;
+  lv_coord_t x = gapLeft + (gapRight - gapLeft - badgeW) / 2;
+  if (x < gapLeft) x = gapLeft;
+  if (x + badgeW > gapRight) x = gapRight - badgeW;
+  if (x < 130) x = 130;
+  if (x + badgeW > 464) x = 464 - badgeW;
   lv_obj_set_pos(mqttLinkBadge, x, 6);
   lv_obj_move_foreground(mqttLinkBadge);
 }
