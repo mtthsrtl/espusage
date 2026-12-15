@@ -1316,33 +1316,58 @@ void displayBegin(const AppConfig &config) {
 static void touchHealAfterStall() {
   static uint32_t lastHealMs = 0;
   static uint32_t lastSeenStallCount = 0;
+  static bool needHealAfterWifi = false;
+  static bool wifiWasUp = true;
   uint32_t now = millis();
+  const bool wifiUp = WiFi.status() == WL_CONNECTED && WiFi.localIP()[0] != 0;
+
+  // While STA is down: remember that we must heal once after recovery.
+  // Do NOT advance lastSeenStallCount here — that ate stalls and left touch dead.
+  if (!wifiUp) {
+    needHealAfterWifi = true;
+    wifiWasUp = false;
+    return;
+  }
+  if (!wifiWasUp) {
+    needHealAfterWifi = true;
+    wifiWasUp = true;
+  }
+
   if (now - lastHealMs < 8000UL) return;
 
   const bool longNoFrame = touchPointFrames == 0
                              ? (now > 45000UL)
                              : (touchLastFrameMs && (now - touchLastFrameMs) > 45000UL);
-  // Only react to *new* stalls. Never heal on transport cool-down alone —
-  // wifi-lost trips cool-down and was causing endless GT911 reprobes.
-  // Skip entirely while STA is down so I2C doesn't fight radio recovery.
-  if (WiFi.status() != WL_CONNECTED) {
-    lastSeenStallCount = loopWatchStallCount();
-    return;
-  }
+  // I2C wedged with address still set: polls run but never get a ready frame.
+  const bool silentBus = touchAddress && touchPolls > 200 &&
+                         touchLastFrameMs && (now - touchLastFrameMs) > 60000UL &&
+                         (now - lastHealMs) > 60000UL;
   const bool stalled = loopWatchStallCount() > lastSeenStallCount;
   lastSeenStallCount = loopWatchStallCount();
-  if (!longNoFrame || !stalled) return;
+  const bool forceAfterWifi = needHealAfterWifi;
+  if (!forceAfterWifi && !silentBus && (!longNoFrame || !stalled)) return;
 
+  needHealAfterWifi = false;
   lastHealMs = now;
-  Serial.println("[touch][gt911] Reprobe after TLS/UI stall");
+  Serial.printf("[touch][gt911] Reprobe (%s)\n",
+                forceAfterWifi ? "after wifi recovery"
+                               : silentBus ? "silent bus"
+                                           : "after stall");
   touchAddress = 0;
   touchPressed = false;
   touchWasPressed = false;
   touchReadErrors = 0;
   touchLastProbeMs = now;
+  // Full I2C bus reopen — GT911 often sticks after long WiFi/radio stalls.
+  Wire.end();
+  delay(20);
+  pinMode(TOUCH_SDA, INPUT_PULLUP);
+  pinMode(TOUCH_SCL, INPUT_PULLUP);
+  Wire.begin(TOUCH_SDA, TOUCH_SCL);
+  Wire.setClock(50000);
+  Wire.setTimeOut(50);
   touchScanBus();
   if (touchProbe()) {
-    // Clear any stuck ready flag so the next poll can see fresh points.
     touchWriteRegister(GT911_TOUCH_STATE, 0);
   }
 }
