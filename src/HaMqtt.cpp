@@ -234,10 +234,12 @@ static bool ensureConnected() {
   else
     ok = mqtt.connect(clientId.c_str(), willTopic.c_str(), 0, true, "offline");
   if (!ok) {
+    const int st = mqtt.state();
     wifiClient.stop();
     connectBackoffMs = min(connectBackoffMs * 2, (uint32_t)15000);
-    Serial.printf("[mqtt][ha] Connect failed to %s:%u, backoff=%lu ms\n",
-                  cfg->mqtt.host.c_str(), cfg->mqtt.port, (unsigned long)connectBackoffMs);
+    // -2 = MQTT_CONNECT_FAILED (TCP to broker failed — often dead WiFi/UniFi).
+    Serial.printf("[mqtt][ha] Connect failed to %s:%u state=%d, backoff=%lu ms\n",
+                  cfg->mqtt.host.c_str(), cfg->mqtt.port, st, (unsigned long)connectBackoffMs);
     discoveryDone = false;
     subscribedAiUsage = false;
     return false;
@@ -313,8 +315,9 @@ static String valueToPayload(JsonVariantConst value) {
 void haMqttBegin(AppConfig &config) {
   cfg = &config;
   mqtt.setBufferSize(4096);
-  mqtt.setKeepAlive(20);
-  mqtt.setSocketTimeout(4);
+  // Broker ping interval; needs mqtt.loop() regularly (we call it every main loop).
+  mqtt.setKeepAlive(15);
+  mqtt.setSocketTimeout(3);
   mqtt.setCallback(handleAiUsageMessage);
   discoveryDone = false;
   subscribedAiUsage = false;
