@@ -1421,7 +1421,8 @@ bool displayConsumeTouchActivity() {
 
 static void refreshMqttLinkBadge() {
   if (!mqttLinkBadge) return;
-  const char *text = !networkConnected ? "WIFI" : (mqttLinkConnected ? "MQTT OK" : "MQTT …");
+  // ASCII only — Montserrat 12 has no ellipsis glyph (showed as □).
+  const char *text = !networkConnected ? "WIFI" : (mqttLinkConnected ? "MQTT OK" : "NO MQTT");
   uint32_t bg = !networkConnected ? 0x3A2A12 : (mqttLinkConnected ? 0x143528 : 0x3A2A12);
   uint32_t fg = !networkConnected ? 0xF2A93B : (mqttLinkConnected ? 0xC8F5E6 : 0xF2A93B);
   lv_obj_clear_flag(mqttLinkBadge, LV_OBJ_FLAG_HIDDEN);

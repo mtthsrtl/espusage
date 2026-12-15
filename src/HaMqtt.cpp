@@ -220,6 +220,10 @@ static bool ensureConnected() {
   uint32_t now = millis();
   if (lastConnectAttemptMs && (int32_t)(now - lastConnectAttemptMs) < (int32_t)connectBackoffMs) return false;
   lastConnectAttemptMs = now;
+  // Half-open sockets after broker/WiFi blips block PubSubClient forever — reset first.
+  mqtt.disconnect();
+  wifiClient.stop();
+  delay(20);
   mqtt.setServer(cfg->mqtt.host.c_str(), cfg->mqtt.port ? cfg->mqtt.port : 1883);
   String clientId = "espusage-" + nodeId() + "-" + String((uint32_t)ESP.getEfuseMac(), HEX);
   String willTopic = availabilityTopic();
@@ -230,7 +234,8 @@ static bool ensureConnected() {
   else
     ok = mqtt.connect(clientId.c_str(), willTopic.c_str(), 0, true, "offline");
   if (!ok) {
-    connectBackoffMs = min(connectBackoffMs * 2, (uint32_t)60000);
+    wifiClient.stop();
+    connectBackoffMs = min(connectBackoffMs * 2, (uint32_t)15000);
     Serial.printf("[mqtt][ha] Connect failed to %s:%u, backoff=%lu ms\n",
                   cfg->mqtt.host.c_str(), cfg->mqtt.port, (unsigned long)connectBackoffMs);
     discoveryDone = false;
