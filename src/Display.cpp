@@ -1419,6 +1419,11 @@ bool displayConsumeTouchActivity() {
   return activity;
 }
 
+static lv_coord_t headerTextWidth(const char *text) {
+  if (!text || !text[0]) return 0;
+  return lv_txt_get_width(text, strlen(text), &lv_font_montserrat_12, 0, LV_TEXT_FLAG_NONE);
+}
+
 static void refreshMqttLinkBadge() {
   if (!mqttLinkBadge) return;
   String age;
@@ -1439,23 +1444,25 @@ static void refreshMqttLinkBadge() {
   lv_obj_set_style_text_color(mqttLinkBadge, C(fg), 0);
   lv_obj_set_style_bg_color(mqttLinkBadge, C(bg), 0);
   lv_obj_set_style_bg_opa(mqttLinkBadge, LV_OPA_COVER, 0);
-  // Center horizontally in the gap between USED and the IP label.
-  if (modeLabel && networkLabel) {
-    lv_obj_update_layout(modeLabel);
-    lv_obj_update_layout(networkLabel);
-    lv_obj_update_layout(mqttLinkBadge);
-    const lv_coord_t left = lv_obj_get_x(modeLabel) + lv_obj_get_width(modeLabel);
-    const lv_coord_t right = lv_obj_get_x(networkLabel);
-    const lv_coord_t badgeW = lv_obj_get_width(mqttLinkBadge);
-    const lv_coord_t gap = right - left;
-    lv_coord_t x = left + (gap - badgeW) / 2;
-    if (gap < badgeW + 8) x = right - badgeW - 4;
-    if (x < left + 4) x = left + 4;
-    if (x + badgeW > 476) x = 476 - badgeW;
-    lv_obj_set_pos(mqttLinkBadge, x, 6);
-  } else {
-    lv_obj_align(mqttLinkBadge, LV_ALIGN_TOP_MID, 70, 6);
-  }
+  lv_obj_update_layout(mqttLinkBadge);
+  const lv_coord_t badgeW = lv_obj_get_width(mqttLinkBadge);
+
+  // Absolute geometry: don't trust get_x() on ALIGN_* widgets (was clamping to the right edge).
+  const char *modeText = modeLabel ? lv_label_get_text(modeLabel) : "USED";
+  const lv_coord_t modeW = headerTextWidth(modeText);
+  const lv_coord_t modeLeft = (480 - modeW) / 2;
+  const lv_coord_t modeRight = modeLeft + modeW;
+
+  const String ipShown = networkIpText.length() ? networkIpText
+                       : (networkConnected ? String("...") : String("STARTING"));
+  const lv_coord_t ipW = headerTextWidth(ipShown.c_str());
+  const lv_coord_t ipLeft = 480 - 16 - ipW;
+
+  lv_coord_t x = modeRight + (ipLeft - modeRight - badgeW) / 2;
+  if (x < modeRight + 6) x = modeRight + 6;
+  if (x + badgeW > ipLeft - 6) x = ipLeft - badgeW - 6;
+  if (x < 8) x = 8;
+  lv_obj_set_pos(mqttLinkBadge, x, 6);
   lv_obj_move_foreground(mqttLinkBadge);
 }
 
@@ -1474,7 +1481,8 @@ static void refreshNetworkLabels() {
     lv_label_set_recolor(networkLabel, false);
     lv_label_set_text(networkLabel, ipShown.c_str());
     lv_obj_set_style_text_color(networkLabel, C(!networkConnected ? 0xF2A93B : (pulsing ? 0xFFFFFF : 0x45D597)), 0);
-    lv_obj_align(networkLabel, LV_ALIGN_TOP_RIGHT, -16, 11);
+    const lv_coord_t ipW = headerTextWidth(ipShown.c_str());
+    lv_obj_set_pos(networkLabel, 480 - 16 - ipW, 11);
   }
   if (printNetworkLabel) {
     String printShown = age;
