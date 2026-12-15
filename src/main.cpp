@@ -422,6 +422,7 @@ static void onWifiConnected(){
   Serial.printf("[wifi][station] Connected. DHCP IP: %s, RSSI: %d dBm, channel: %d dns=%s\n",
                 ip.c_str(),WiFi.RSSI(),WiFi.channel(),WiFi.dnsIP().toString().c_str());
   WiFi.setSleep(false);
+  WiFi.setAutoReconnect(true);
   MDNS.end();
   bool mdns=MDNS.begin(config.hostname);
   Serial.printf("[wifi] mDNS: http://%s.local/ (%s)\n",config.hostname.c_str(),mdns?"ready":"failed");
@@ -429,7 +430,7 @@ static void onWifiConnected(){
   setenv("TZ",DISPLAY_TIMEZONE,1);tzset();
   startupNetworkText=ip;startupNetworkConnected=true;
   wifiEverConnected=true;wifiWasConnected=true;wifiLostEvent=false;
-  wifiReconnectBackoffMs=60000UL;wifiReconnectFailures=0;wifiNextReconnectMs=0;
+  wifiReconnectBackoffMs=2000UL;wifiReconnectFailures=0;wifiNextReconnectMs=0;
   wifiLivenessFails=0;wifiLastLivenessMs=millis();
   httpTransportClear();
   displaySetNetwork(ip,true);
@@ -454,10 +455,9 @@ static void maintainWifi(){
       lastSleepGuardMs=millis();
       WiFi.setSleep(false);
     }
-    // Liveness: UniFi sometimes leaves STA "connected" but black-holed.
-    // Probe MQTT TCP every 60s; two fails → force WiFi reconnect.
+    // Liveness: UniFi zombie STA — probe every 45s, need 3 fails (~2 min) before kick.
     if(config.mqtt.enabled && config.mqtt.host.length() &&
-       (!wifiLastLivenessMs || millis()-wifiLastLivenessMs>=60000UL)){
+       (!wifiLastLivenessMs || millis()-wifiLastLivenessMs>=45000UL)){
       wifiLastLivenessMs=millis();
       bool alive=haMqttConnected();
       if(!alive){
@@ -471,19 +471,17 @@ static void maintainWifi(){
         wifiLivenessFails=0;
       }else{
         wifiLivenessFails++;
-        Serial.printf("[wifi][liveness] broker %s:%u unreachable (fail=%u)\n",
-                      config.mqtt.host.c_str(),config.mqtt.port?config.mqtt.port:1883,wifiLivenessFails);
-        if(wifiLivenessFails>=2){
-          Serial.println("[wifi][liveness] forcing STA reconnect (zombie link)");
+        Serial.printf("[wifi][liveness] broker unreachable (fail=%u/3)\n",wifiLivenessFails);
+        if(wifiLivenessFails>=3){
+          Serial.println("[wifi][liveness] zombie STA — quick reconnect");
           wifiLivenessFails=0;
           haMqttOnLinkDown();
-          wifiWasConnected=false;
-          startupNetworkConnected=false;
-          startupNetworkText="WIFI ZOMBIE";
-          displaySetNetwork(startupNetworkText,false);
-          wifiReconnectBackoffMs=15000UL;
-          wifiNextReconnectMs=millis();
-          WiFi.disconnect(false,false);
+          // Keep wifiWasConnected true so link-down path runs; retry in 2s.
+          wifiLostEvent=true;
+          wifiReconnectBackoffMs=2000UL;
+          wifiNextReconnectMs=millis()+2000UL;
+          WiFi.setAutoReconnect(true);
+          WiFi.reconnect();
         }
       }
     }
@@ -498,38 +496,45 @@ static void maintainWifi(){
     displaySetNetwork(startupNetworkText,false);
     haMqttOnLinkDown();
     if(!httpTransportCoolingDown()) httpTransportTrip("wifi-lost");
-    // First retry after 15s, then settle on ~60s cadence.
-    wifiReconnectBackoffMs=15000UL;
-    wifiNextReconnectMs=millis()+wifiReconnectBackoffMs;
-    Serial.printf("[wifi][station] Link down, reason=%u — next STA begin in %lus\n",
-                  lastDisconnectReason,(unsigned long)(wifiReconnectBackoffMs/1000UL));
+    // Immediate soft reconnect + short backoff (old behavior that recovered faster).
+    wifiReconnectBackoffMs=2000UL;
+    wifiNextReconnectMs=millis()+500UL;
+    WiFi.setAutoReconnect(true);
+    WiFi.reconnect();
+    Serial.printf("[wifi][station] Link down, reason=%u — reconnect now + retry every 2s+\n",
+                  lastDisconnectReason);
     return;
   }
 
   if(wifiNextReconnectMs && (int32_t)(millis()-wifiNextReconnectMs)<0) return;
   wifiNextReconnectMs=millis()+wifiReconnectBackoffMs;
 
-  Serial.printf("[wifi][station] Reconnect attempt (every %lus, fails=%u, reason=%u)\n",
+  Serial.printf("[wifi][station] Reconnect attempt (backoff=%lus, fails=%u, reason=%u)\n",
                 (unsigned long)(wifiReconnectBackoffMs/1000UL),wifiReconnectFailures,lastDisconnectReason);
   WiFi.setSleep(false);
-  WiFi.setAutoReconnect(false);  // we drive reconnect ourselves
-  // Periodic radio reset when soft begin keeps failing.
-  if(wifiReconnectFailures>0 && (wifiReconnectFailures%5)==0){
+  WiFi.setAutoReconnect(true);
+  // Escalate: reconnect → begin → full radio reset.
+  if(wifiReconnectFailures>0 && (wifiReconnectFailures%3)==0){
     Serial.println("[wifi][station] Radio reset (WIFI_OFF→STA)");
     WiFi.mode(WIFI_OFF);
-    delay(200);
+    delay(250);
     WiFi.mode(WIFI_STA);
     WiFi.setSleep(false);
+    WiFi.setAutoReconnect(true);
     WiFi.setTxPower(WIFI_POWER_19_5dBm);
     WiFi.setHostname(config.hostname.c_str());
-  }else{
+    WiFi.begin(config.wifiSsid.c_str(),config.wifiPassword.c_str());
+  }else if(wifiReconnectFailures>=2){
     WiFi.disconnect(false,false);
-    delay(80);
+    delay(50);
+    WiFi.begin(config.wifiSsid.c_str(),config.wifiPassword.c_str());
+  }else{
+    WiFi.reconnect();
   }
-  WiFi.begin(config.wifiSsid.c_str(),config.wifiPassword.c_str());
   if(wifiReconnectFailures<250) wifiReconnectFailures++;
-  // After the first 15s retry, keep trying about once per minute while down.
-  wifiReconnectBackoffMs=60000UL;
+  // 2s → 4s → 8s → 16s → cap 30s (never wait a full minute while down).
+  if(wifiReconnectBackoffMs<30000UL) wifiReconnectBackoffMs=wifiReconnectBackoffMs*2;
+  if(wifiReconnectBackoffMs>30000UL) wifiReconnectBackoffMs=30000UL;
 }
 
 static bool connectWifi(){
