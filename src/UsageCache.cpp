@@ -188,6 +188,12 @@ bool usageCacheSaveProvider(char which, const UsageSnapshot &snapshot) {
 
   if (!prefs.begin(NS, false)) return false;
   bool ok = prefs.putString(key, json) > 0;
+  if (!ok) {
+    // NVS fragmentation / full — wipe cache namespace and retry once.
+    Serial.println("[usage][cache] NVS full — clearing usage_cache namespace");
+    prefs.clear();
+    ok = prefs.putString(key, json) > 0;
+  }
   time_t now = time(nullptr);
   uint32_t epoch = (now > 1700000000) ? (uint32_t)now : 0;
   if (ok) prefs.putUInt(epochKey, epoch);

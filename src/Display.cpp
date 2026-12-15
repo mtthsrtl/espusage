@@ -1321,7 +1321,8 @@ static void touchHealAfterStall() {
   const bool longNoFrame = touchPointFrames == 0
                              ? (now > 45000UL)
                              : (touchLastFrameMs && (now - touchLastFrameMs) > 45000UL);
-  const bool stalled = loopWatchStallCount() > lastSeenStallCount || loopWatchMaxGapMs() >= 5000UL;
+  // Only react to *new* stalls — maxGapMs is sticky and was reprobing forever.
+  const bool stalled = loopWatchStallCount() > lastSeenStallCount;
   const bool cooling = httpTransportCoolingDown();
   lastSeenStallCount = loopWatchStallCount();
   if (!longNoFrame || (!stalled && !cooling)) return;

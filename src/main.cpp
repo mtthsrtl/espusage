@@ -93,7 +93,17 @@ static uint8_t wifiReconnectFailures=0;
 static uint32_t wifiLastStatusLogMs=0;
 static uint32_t wifiLastLivenessMs=0;
 static uint8_t wifiLivenessFails=0;
+static uint32_t wifiStableSinceMs=0;
+static uint32_t wifiLostSinceMs=0;
 static String startupNetworkText="STARTING"; static bool startupNetworkConnected=false;
+
+// Heavy TLS (Bambu/Shelly) must not run while STA is down or freshly up —
+// that was starving WiFi reconnect and leaving WIFI LOST for hours.
+static bool wifiReadyForHeavyIo(){
+  if(WiFi.status()!=WL_CONNECTED || WiFi.localIP()[0]==0) return false;
+  if(!wifiStableSinceMs) return false;
+  return (millis()-wifiStableSinceMs)>=8000UL;
+}
 static constexpr const char *DISPLAY_TIMEZONE = "CET-1CEST,M3.5.0/2,M10.5.0/3";
 static bool displayScheduledOff = false, displayClockWarningLogged = false;
 static uint32_t displayWakeUntilMs = 0;
@@ -432,6 +442,8 @@ static void onWifiConnected(){
   wifiEverConnected=true;wifiWasConnected=true;wifiLostEvent=false;
   wifiReconnectBackoffMs=2000UL;wifiReconnectFailures=0;wifiNextReconnectMs=0;
   wifiLivenessFails=0;wifiLastLivenessMs=millis();
+  wifiLostSinceMs=0;
+  wifiStableSinceMs=millis();
   httpTransportClear();
   displaySetNetwork(ip,true);
   haMqttOnLinkUp();
@@ -491,6 +503,12 @@ static void maintainWifi(){
   if(wifiWasConnected || wifiLostEvent){
     wifiWasConnected=false;wifiLostEvent=false;
     wifiLivenessFails=0;
+    wifiStableSinceMs=0;
+    if(!wifiLostSinceMs) wifiLostSinceMs=millis();
+    // Pause Bambu TLS immediately — otherwise connect() blocks recovery for hours.
+    bambu.setActive(false);
+    shelly.setActive(false);
+    power.setActive(false);
     startupNetworkConnected=false;
     startupNetworkText="WIFI LOST";
     displaySetNetwork(startupNetworkText,false);
@@ -501,30 +519,37 @@ static void maintainWifi(){
     wifiNextReconnectMs=millis()+500UL;
     WiFi.setAutoReconnect(true);
     WiFi.reconnect();
-    Serial.printf("[wifi][station] Link down, reason=%u — reconnect now + retry every 2s+\n",
+    Serial.printf("[wifi][station] Link down, reason=%u — pause Bambu/Shelly, reconnect now\n",
                   lastDisconnectReason);
     return;
   }
 
   if(wifiNextReconnectMs && (int32_t)(millis()-wifiNextReconnectMs)<0) return;
   wifiNextReconnectMs=millis()+wifiReconnectBackoffMs;
+  if(!wifiLostSinceMs) wifiLostSinceMs=millis();
 
-  Serial.printf("[wifi][station] Reconnect attempt (backoff=%lus, fails=%u, reason=%u)\n",
-                (unsigned long)(wifiReconnectBackoffMs/1000UL),wifiReconnectFailures,lastDisconnectReason);
+  const uint32_t downFor=millis()-wifiLostSinceMs;
+  Serial.printf("[wifi][station] Reconnect attempt (backoff=%lus, fails=%u, down=%lus, reason=%u)\n",
+                (unsigned long)(wifiReconnectBackoffMs/1000UL),wifiReconnectFailures,
+                (unsigned long)(downFor/1000UL),lastDisconnectReason);
   WiFi.setSleep(false);
   WiFi.setAutoReconnect(true);
-  // Escalate: reconnect → begin → full radio reset.
-  if(wifiReconnectFailures>0 && (wifiReconnectFailures%3)==0){
+  // Every 3rd fail, or every ~45s once down >60s: full radio reset (UniFi sticky client).
+  static uint32_t lastHardResetMs=0;
+  const bool timedHard=downFor>=60000UL && (!lastHardResetMs || millis()-lastHardResetMs>=45000UL);
+  const bool hardReset=(wifiReconnectFailures>0 && (wifiReconnectFailures%3)==0) || timedHard;
+  if(hardReset){
+    lastHardResetMs=millis();
     Serial.println("[wifi][station] Radio reset (WIFI_OFF→STA)");
     WiFi.mode(WIFI_OFF);
-    delay(250);
+    delay(300);
     WiFi.mode(WIFI_STA);
     WiFi.setSleep(false);
     WiFi.setAutoReconnect(true);
     WiFi.setTxPower(WIFI_POWER_19_5dBm);
     WiFi.setHostname(config.hostname.c_str());
     WiFi.begin(config.wifiSsid.c_str(),config.wifiPassword.c_str());
-  }else if(wifiReconnectFailures>=2){
+  }else if(wifiReconnectFailures>=1){
     WiFi.disconnect(false,false);
     delay(50);
     WiFi.begin(config.wifiSsid.c_str(),config.wifiPassword.c_str());
@@ -532,9 +557,9 @@ static void maintainWifi(){
     WiFi.reconnect();
   }
   if(wifiReconnectFailures<250) wifiReconnectFailures++;
-  // 2s → 4s → 8s → 16s → cap 30s (never wait a full minute while down).
-  if(wifiReconnectBackoffMs<30000UL) wifiReconnectBackoffMs=wifiReconnectBackoffMs*2;
-  if(wifiReconnectBackoffMs>30000UL) wifiReconnectBackoffMs=30000UL;
+  // 2s → 4s → 8s → 16s → cap 20s while recovering.
+  if(wifiReconnectBackoffMs<20000UL) wifiReconnectBackoffMs=wifiReconnectBackoffMs*2;
+  if(wifiReconnectBackoffMs>20000UL) wifiReconnectBackoffMs=20000UL;
 }
 
 static bool connectWifi(){
@@ -705,10 +730,18 @@ void loop(){
   if (webOtaBusy()) return;
   {
     static bool bambuArmed = false;
-    if (!bambuArmed && config.bambu.enabled && millis() > 20000UL) {
+    // Only arm Bambu after WiFi has been stable — never during recovery.
+    if (!bambuArmed && config.bambu.enabled && millis() > 20000UL && wifiReadyForHeavyIo()) {
       bambuArmed = true;
       bambu.setActive(true);
-      Serial.println("[bambu] Deferred activate after boot settle");
+      Serial.println("[bambu] Deferred activate after WiFi stable");
+    }
+    // Re-enable after a WiFi outage once link is healthy again.
+    if (bambuArmed && config.bambu.enabled && wifiReadyForHeavyIo() && !bambu.isActive()) {
+      bambu.setActive(true);
+      shelly.setActive(config.shelly.enabled);
+      power.setActive(config.power.enabled);
+      Serial.println("[wifi] Restored Bambu/Shelly after stable link");
     }
   }
   haMqttLoop();
@@ -897,27 +930,34 @@ void loop(){
     }
   }
 
-  // Keep printer MQTT warm, but skip heavy connect/Shelly work on the same tick
-  // as a usage HTTPS fetch to avoid stacked stalls.
-  if (!didUsageFetch) {
-    loopWatchTick("bambu");
-    bambu.loop();
-    bambu.loop();
+  // Keep printer MQTT warm, but NEVER while WiFi is down/recovering — Bambu TLS
+  // connect was blocking STA recovery for >1h (WIFI LOST stuck).
+  maintainWifi();
+  if (!wifiReadyForHeavyIo()) {
+    loopWatchTick("wifi-recover");
+  } else if (!didUsageFetch) {
+    // Prefer HA MQTT health: if broker link is down, skip Bambu this tick.
+    if (haMqttConnected() || !config.mqtt.enabled) {
+      loopWatchTick("bambu");
+      bambu.loop();
+      bambu.loop();
+    }
     // Skip Shelly cloud TLS while WiFi is marginal or a global transport cool-down is active.
-    if (!httpTransportCoolingDown() && (WiFi.RSSI() == 0 || WiFi.RSSI() >= -82)) {
+    if (!httpTransportCoolingDown() && (WiFi.RSSI() == 0 || WiFi.RSSI() >= -78)) {
       loopWatchTick("shelly");
       shelly.loop(config.verifyTls);
     }
     loopWatchTick("power");
     power.loop();
-    loopWatchTick("bambu");
-    bambu.loop();
-    bambu.loop();
-  } else {
-    // Keep printer MQTT draining even during usage HTTPS ticks.
+    if (haMqttConnected() || !config.mqtt.enabled) {
+      loopWatchTick("bambu");
+      bambu.loop();
+      bambu.loop();
+    }
+  } else if (haMqttConnected() || !config.mqtt.enabled) {
     loopWatchTick("bambu-light");
     if (bambu.isActive()) {
-      for (uint8_t i = 0; i < 10; ++i) bambu.loop();
+      for (uint8_t i = 0; i < 6; ++i) bambu.loop();
     }
   }
   {
