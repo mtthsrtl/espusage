@@ -427,14 +427,17 @@ static void onWifiConnected(){
   setenv("TZ",DISPLAY_TIMEZONE,1);tzset();
   startupNetworkText=ip;startupNetworkConnected=true;
   wifiEverConnected=true;wifiWasConnected=true;wifiLostEvent=false;
-  wifiReconnectBackoffMs=2000;wifiReconnectFailures=0;wifiNextReconnectMs=0;
+  wifiReconnectBackoffMs=60000UL;wifiReconnectFailures=0;wifiNextReconnectMs=0;
   httpTransportClear();
   displaySetNetwork(ip,true);
+  haMqttOnLinkUp();
 }
 
 static void maintainWifi(){
   if(!config.wifiProvisioned || !config.wifiSsid.length()) return;
-  const bool connected=WiFi.status()==WL_CONNECTED;
+  // Treat "associated but no DHCP" as down — common after roam/AP blips.
+  const bool hasIp = WiFi.localIP()[0] != 0;
+  const bool connected = WiFi.status()==WL_CONNECTED && hasIp;
   if(connected){
     if(!wifiWasConnected) onWifiConnected();
     else if(!wifiLastStatusLogMs || millis()-wifiLastStatusLogMs>=60000UL){
@@ -456,28 +459,40 @@ static void maintainWifi(){
     startupNetworkConnected=false;
     startupNetworkText="WIFI LOST";
     displaySetNetwork(startupNetworkText,false);
+    haMqttOnLinkDown();
     if(!httpTransportCoolingDown()) httpTransportTrip("wifi-lost");
-    Serial.printf("[wifi][station] Link down, reason=%u — pausing HTTPS\n",lastDisconnectReason);
+    // First retry after 1 minute (avoid hammering a flaky AP).
+    wifiReconnectBackoffMs=60000UL;
     wifiNextReconnectMs=millis()+wifiReconnectBackoffMs;
+    Serial.printf("[wifi][station] Link down, reason=%u — next STA begin in %lus\n",
+                  lastDisconnectReason,(unsigned long)(wifiReconnectBackoffMs/1000UL));
+    return;
   }
 
   if(wifiNextReconnectMs && (int32_t)(millis()-wifiNextReconnectMs)<0) return;
   wifiNextReconnectMs=millis()+wifiReconnectBackoffMs;
 
-  Serial.printf("[wifi][station] Reconnect attempt (backoff=%lus, fails=%u, reason=%u)\n",
+  Serial.printf("[wifi][station] Reconnect attempt (every %lus, fails=%u, reason=%u)\n",
                 (unsigned long)(wifiReconnectBackoffMs/1000UL),wifiReconnectFailures,lastDisconnectReason);
   WiFi.setSleep(false);
-  WiFi.setAutoReconnect(true);
-  if(wifiReconnectFailures>=3){
-    WiFi.disconnect(false,false);
-    delay(50);
-    WiFi.begin(config.wifiSsid.c_str(),config.wifiPassword.c_str());
+  WiFi.setAutoReconnect(false);  // we drive reconnect ourselves
+  // Periodic radio reset when soft begin keeps failing.
+  if(wifiReconnectFailures>0 && (wifiReconnectFailures%5)==0){
+    Serial.println("[wifi][station] Radio reset (WIFI_OFF→STA)");
+    WiFi.mode(WIFI_OFF);
+    delay(200);
+    WiFi.mode(WIFI_STA);
+    WiFi.setSleep(false);
+    WiFi.setTxPower(WIFI_POWER_19_5dBm);
+    WiFi.setHostname(config.hostname.c_str());
   }else{
-    WiFi.reconnect();
+    WiFi.disconnect(false,false);
+    delay(80);
   }
-  if(wifiReconnectFailures<12) wifiReconnectFailures++;
-  if(wifiReconnectBackoffMs<60000UL) wifiReconnectBackoffMs=wifiReconnectBackoffMs*2;
-  if(wifiReconnectBackoffMs>60000UL) wifiReconnectBackoffMs=60000UL;
+  WiFi.begin(config.wifiSsid.c_str(),config.wifiPassword.c_str());
+  if(wifiReconnectFailures<250) wifiReconnectFailures++;
+  // Keep trying about once per minute while down.
+  wifiReconnectBackoffMs=60000UL;
 }
 
 static bool connectWifi(){

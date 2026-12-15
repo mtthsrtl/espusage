@@ -313,8 +313,8 @@ static String valueToPayload(JsonVariantConst value) {
 void haMqttBegin(AppConfig &config) {
   cfg = &config;
   mqtt.setBufferSize(4096);
-  mqtt.setKeepAlive(30);
-  mqtt.setSocketTimeout(5);
+  mqtt.setKeepAlive(20);
+  mqtt.setSocketTimeout(4);
   mqtt.setCallback(handleAiUsageMessage);
   discoveryDone = false;
   subscribedAiUsage = false;
@@ -325,20 +325,43 @@ void haMqttBegin(AppConfig &config) {
 void haMqttConfigure(AppConfig &config) {
   cfg = &config;
   if (mqtt.connected()) mqtt.disconnect();
+  wifiClient.stop();
   discoveryDone = false;
   subscribedAiUsage = false;
   lastConnectAttemptMs = 0;
   connectBackoffMs = 500;
 }
 
+void haMqttOnLinkDown() {
+  if (mqtt.connected()) mqtt.disconnect();
+  wifiClient.stop();
+  subscribedAiUsage = false;
+  discoveryDone = false;
+  connectedAtMs = 0;
+  // Don't hammer the broker while STA is down.
+  lastConnectAttemptMs = millis();
+  connectBackoffMs = 5000;
+  Serial.println("[mqtt][ha] Link down — socket cleared");
+}
+
+void haMqttOnLinkUp() {
+  lastConnectAttemptMs = 0;
+  connectBackoffMs = 500;
+  subscribedAiUsage = false;
+  discoveryDone = false;
+  Serial.println("[mqtt][ha] Link up — reconnect armed");
+}
+
 void haMqttLoop() {
   if (!cfg || !cfg->mqtt.enabled || !cfg->mqtt.host.length()) return;
+  if (WiFi.status() != WL_CONNECTED) return;
   if (!ensureConnected()) return;
   mqtt.loop();
   drainAiUsagePending();
   // Let retain AI-usage messages settle before flooding discovery publishes.
   if (!discoveryDone && connectedAtMs && (millis() - connectedAtMs) < 4000UL) return;
-  if (!discoveryDone || (millis() - lastDiscoveryMs > 1800000UL)) publishDiscoveryAll();
+  // Discovery republish is heavy; only once after connect (manual/config can re-trigger).
+  if (!discoveryDone) publishDiscoveryAll();
 }
 
 void haMqttPublish(const UsageSnapshot &cursor, const UsageSnapshot &codex, const UsageSnapshot &claude,

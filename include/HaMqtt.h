@@ -9,6 +9,8 @@ using AiUsageMqttHandler = void (*)(char providerKey, const UsageSnapshot &snap)
 void haMqttBegin(AppConfig &config);
 void haMqttConfigure(AppConfig &config);
 void haMqttLoop();
+void haMqttOnLinkDown();  // WiFi lost — drop half-open broker socket
+void haMqttOnLinkUp();    // WiFi back — reconnect ASAP
 void haMqttPublish(const UsageSnapshot &cursor, const UsageSnapshot &codex, const UsageSnapshot &claude,
                    const HaDeviceMeta &device);
 void haMqttOnAiUsage(AiUsageMqttHandler handler);
