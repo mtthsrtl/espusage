@@ -1262,10 +1262,12 @@ void displayBegin(const AppConfig &config) {
   const char *dashboardTitle = columnDesign ? "VERTICAL LIMITS" : matrixDesign ? "USAGE MATRIX" : telemetryDesign ? "AI TELEMETRY" : "AI USAGE";
   lv_obj_t *title = label(lv_scr_act(), dashboardTitle, &lv_font_montserrat_20, C(0xF5F7FA)); lv_obj_set_pos(title, 16, 5);
   modeLabel = label(lv_scr_act(), "USED", &lv_font_montserrat_12, C(0xC5CCD6)); lv_obj_align(modeLabel, LV_ALIGN_TOP_MID, 0, 11);
-  networkLabel = label(lv_scr_act(), "STARTING", &lv_font_montserrat_12, C(0xF2A93B)); lv_obj_align(networkLabel, LV_ALIGN_TOP_RIGHT, -16, 11);
-  // Centered later between USED and IP (see refreshMqttLinkBadge).
-  mqttLinkBadge = label(lv_scr_act(), "MQTT", &lv_font_montserrat_12, C(0xC8F5E6));
-  lv_obj_set_style_bg_color(mqttLinkBadge, C(0x3A2A12), 0);
+  networkLabel = label(lv_scr_act(), "STARTING", &lv_font_montserrat_12, C(0xF2A93B));
+  lv_obj_set_align(networkLabel, LV_ALIGN_TOP_LEFT);
+  lv_obj_set_pos(networkLabel, 320, 11);
+  // Absolute coords only — LV_ALIGN_* would override later set_pos and hide the badge.
+  mqttLinkBadge = label(lv_scr_act(), "OK", &lv_font_montserrat_12, C(0xC8F5E6));
+  lv_obj_set_style_bg_color(mqttLinkBadge, C(0x143528), 0);
   lv_obj_set_style_bg_opa(mqttLinkBadge, LV_OPA_COVER, 0);
   lv_obj_set_style_pad_left(mqttLinkBadge, 7, 0);
   lv_obj_set_style_pad_right(mqttLinkBadge, 7, 0);
@@ -1273,7 +1275,8 @@ void displayBegin(const AppConfig &config) {
   lv_obj_set_style_pad_bottom(mqttLinkBadge, 3, 0);
   lv_obj_set_style_radius(mqttLinkBadge, 8, 0);
   lv_obj_clear_flag(mqttLinkBadge, LV_OBJ_FLAG_HIDDEN | LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_align(mqttLinkBadge, LV_ALIGN_TOP_MID, 70, 6);
+  lv_obj_set_align(mqttLinkBadge, LV_ALIGN_TOP_LEFT);
+  lv_obj_set_pos(mqttLinkBadge, 280, 6);
   lv_obj_move_foreground(mqttLinkBadge);
 
   bool flat = config.displayStyle == 1;
@@ -1463,6 +1466,7 @@ static void refreshMqttLinkBadge() {
   if (x + badgeW > gapRight) x = gapRight - badgeW;
   if (x < 130) x = 130;
   if (x + badgeW > 464) x = 464 - badgeW;
+  lv_obj_set_align(mqttLinkBadge, LV_ALIGN_TOP_LEFT);
   lv_obj_set_pos(mqttLinkBadge, x, 6);
   lv_obj_move_foreground(mqttLinkBadge);
 }
@@ -1483,6 +1487,7 @@ static void refreshNetworkLabels() {
     lv_label_set_text(networkLabel, ipShown.c_str());
     lv_obj_set_style_text_color(networkLabel, C(!networkConnected ? 0xF2A93B : (pulsing ? 0xFFFFFF : 0x45D597)), 0);
     const lv_coord_t ipW = headerTextWidth(ipShown.c_str());
+    lv_obj_set_align(networkLabel, LV_ALIGN_TOP_LEFT);
     lv_obj_set_pos(networkLabel, 480 - 16 - ipW, 11);
   }
   if (printNetworkLabel) {
