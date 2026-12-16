@@ -1511,22 +1511,24 @@ static void touchHealAfterStall() {
 
   const bool longNoFrame = touchPointFrames == 0
                              ? (now > 45000UL)
-                             : (touchLastFrameMs && (now - touchLastFrameMs) > 45000UL);
+                             : (touchLastFrameMs && (now - touchLastFrameMs) > 30000UL);
   // I2C wedged with address still set: polls run but never get a ready frame.
   const bool silentBus = touchAddress && touchPolls > 200 &&
-                         touchLastFrameMs && (now - touchLastFrameMs) > 60000UL &&
-                         (now - lastHealMs) > 60000UL;
-  const bool stalled = loopWatchStallCount() > lastSeenStallCount;
-  lastSeenStallCount = loopWatchStallCount();
+                         touchLastFrameMs && (now - touchLastFrameMs) > 45000UL;
+  const bool newStall = loopWatchStallCount() > lastSeenStallCount;
+  if (newStall) lastSeenStallCount = loopWatchStallCount();
   const bool forceAfterWifi = needHealAfterWifi;
-  if (!forceAfterWifi && !silentBus && (!longNoFrame || !stalled)) return;
+  // Heal on long silence alone — requiring stall∧silence ate stalls during MQTT
+  // reconnect storms and left GT911 dead until reboot.
+  if (!forceAfterWifi && !silentBus && !longNoFrame && !newStall) return;
 
   needHealAfterWifi = false;
   lastHealMs = now;
   Serial.printf("[touch][gt911] Reprobe (%s)\n",
                 forceAfterWifi ? "after wifi recovery"
                                : silentBus ? "silent bus"
-                                           : "after stall");
+                                           : longNoFrame ? "no touch frames"
+                                                         : "after stall");
   touchAddress = 0;
   touchPressed = false;
   touchWasPressed = false;

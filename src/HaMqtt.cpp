@@ -100,6 +100,7 @@ static WiFiClient wifiClient;
 static PubSubClient mqtt(wifiClient);
 static bool discoveryDone = false;
 static uint32_t lastDiscoveryMs = 0;
+static bool discoveryPublishedThisBoot = false;
 static uint32_t lastConnectAttemptMs = 0;
 static AiUsageMqttHandler aiUsageHandler = nullptr;
 static bool subscribedAiUsage = false;
@@ -247,8 +248,8 @@ static bool mqttReconnect() {
   if (!ok) {
     Serial.printf("[mqtt] failed rc=%d\n", mqtt.state());
     wifiClient.stop();
-    discoveryDone = false;
     subscribedAiUsage = false;
+    // Keep discoveryPublishedThisBoot — do not re-flood HA discovery after each flap.
     reconnectWaitMs = kReconnectFailMs;
     return false;
   }
@@ -256,7 +257,9 @@ static bool mqttReconnect() {
   reconnectWaitMs = kReconnectMs;
   connectedAtMs = millis();
   subscribedAiUsage = false;
-  discoveryDone = false;
+  // Only re-run discovery once per boot; reconnect flaps used to re-publish 70+
+  // retained configs and kill the socket on weak WiFi within seconds.
+  discoveryDone = discoveryPublishedThisBoot;
   mqtt.publish(willTopic.c_str(), "online", true);
   subscribeAiUsage();
   return true;
@@ -307,13 +310,26 @@ static bool publishDiscovery(const HaSensorMeta &meta) {
 }
 
 static void publishDiscoveryAll() {
-  if (!cfg || !cfg->mqtt.discovery) { discoveryDone = true; return; }
+  if (!cfg || !cfg->mqtt.discovery) {
+    discoveryDone = true;
+    discoveryPublishedThisBoot = true;
+    return;
+  }
+  if (discoveryPublishedThisBoot) {
+    discoveryDone = true;
+    return;
+  }
   for (const HaSensorMeta &meta : SENSOR_META) {
-    if (!publishDiscovery(meta)) return;
-    delay(5);
-    mqtt.loop();
+    if (!mqtt.connected()) return;
+    if (!publishDiscovery(meta)) {
+      Serial.println("[mqtt][ha] Discovery aborted — will retry next connect");
+      return;
+    }
+    delay(15);
+    for (int i = 0; i < 4 && mqtt.connected(); ++i) mqtt.loop();
   }
   discoveryDone = true;
+  discoveryPublishedThisBoot = true;
   lastDiscoveryMs = millis();
   Serial.printf("[mqtt][ha] Discovery published (%u sensors)\n", (unsigned)(sizeof(SENSOR_META) / sizeof(SENSOR_META[0])));
 }
@@ -341,6 +357,7 @@ void haMqttBegin(AppConfig &config) {
   mqtt.setSocketTimeout(4);
   mqtt.setCallback(handleAiUsageMessage);
   discoveryDone = false;
+  discoveryPublishedThisBoot = false;
   subscribedAiUsage = false;
   lastConnectAttemptMs = 0;
   reconnectWaitMs = kReconnectMs;
@@ -366,9 +383,8 @@ void haMqttOnLinkDown() {
   if (mqtt.connected()) mqtt.disconnect();
   wifiClient.stop();
   subscribedAiUsage = false;
-  discoveryDone = false;
   connectedAtMs = 0;
-  // No connect spam while STA is down (loop already WiFi-gated).
+  // Keep discoveryPublishedThisBoot across WiFi blips.
   lastConnectAttemptMs = millis();
   Serial.println("[mqtt] link down — socket cleared");
 }
@@ -376,7 +392,6 @@ void haMqttOnLinkDown() {
 void haMqttOnLinkUp() {
   lastConnectAttemptMs = 0;  // allow immediate reconnect
   subscribedAiUsage = false;
-  discoveryDone = false;
   Serial.println("[mqtt] link up — reconnect armed");
 }
 
