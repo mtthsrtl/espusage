@@ -5,6 +5,7 @@
 #include <HTTPClient.h>
 #include <WiFiClient.h>
 #include <WiFiClientSecure.h>
+#include <ctype.h>
 #include <math.h>
 #include <time.h>
 
@@ -136,20 +137,21 @@ static String formatRemaining(time_t end, time_t now) {
   sec %= 86400UL;
   uint32_t hours = sec / 3600UL;
   uint32_t mins = (sec % 3600UL) / 60UL;
-  char buf[40];
+  char buf[48];
+  // Spec: "noch 1 h 10 min", "noch 3 T 20 h 40 min", ab 10 Tagen ohne Minuten.
+  if (days >= 10) {
+    snprintf(buf, sizeof(buf), "noch %u T %u h", (unsigned)days, (unsigned)hours);
+    return String(buf);
+  }
   if (days > 0) {
-    snprintf(buf, sizeof(buf), "noch %u %s %u Stunde%s",
-             (unsigned)days, days == 1 ? "Tag" : "Tage",
-             (unsigned)hours, hours == 1 ? "" : "n");
+    snprintf(buf, sizeof(buf), "noch %u T %u h %u min", (unsigned)days, (unsigned)hours, (unsigned)mins);
     return String(buf);
   }
   if (hours > 0) {
-    snprintf(buf, sizeof(buf), "noch %u Stunde%s %u Minute%s",
-             (unsigned)hours, hours == 1 ? "" : "n",
-             (unsigned)mins, mins == 1 ? "" : "n");
+    snprintf(buf, sizeof(buf), "noch %u h %u min", (unsigned)hours, (unsigned)mins);
     return String(buf);
   }
-  snprintf(buf, sizeof(buf), "noch %u Minute%s", (unsigned)mins, mins == 1 ? "" : "n");
+  snprintf(buf, sizeof(buf), "noch %u min", (unsigned)mins);
   return String(buf);
 }
 
@@ -196,6 +198,7 @@ static float usedFromPair(const String &usedRaw, const String &remainRaw) {
 static void setWindow(UsageWindow &w, const char *label, float used, const String &resetRaw, time_t nowOverride = 0) {
   w.label = label;
   w.usedPercent = used;
+  w.resetEpoch = parseResetEpoch(resetRaw);
   w.resetText = prettyReset(resetRaw, nowOverride);
 }
 
@@ -370,13 +373,27 @@ static bool haRequestTemplate(const AppConfig &cfg, JsonDocument &out, String &e
   return true;
 }
 
+static String capitalizeFirst(String s) {
+  s.trim();
+  if (!s.length() || s == "unknown") return s;
+  s.toLowerCase();
+  s.setCharAt(0, (char)toupper((unsigned char)s.charAt(0)));
+  return s;
+}
+
 static void fillCursor(JsonObjectConst d, UsageSnapshot &out) {
   out.provider = "Cursor";
-  out.plan = strVal(d["c_plan"]);
-  if (!out.plan.length() || out.plan == "unknown") out.plan = "Cursor";
+  out.plan = capitalizeFirst(strVal(d["c_plan"]));
+  if (!out.plan.length() || out.plan == "Unknown") out.plan = "Pro";
   const time_t nowOv = nowFromDoc(d);
-  setWindow(out.primary, "CURSOR MODELS", usedFromPair(strVal(d["c_models_u"]), strVal(d["c_models_r"])), strVal(d["c_reset"]), nowOv);
-  setWindow(out.secondary, "OTHER MODELS", usedFromPair(strVal(d["c_other_u"]), strVal(d["c_other_r"])), strVal(d["c_reset"]), nowOv);
+  // Prefer verbraucht %; fallback from verbraucht/verbleibend pair.
+  float models = -1, other = -1;
+  if (!parseNumber(strVal(d["c_models_u"]), models) || models < 0 || models > 100.5f)
+    models = usedFromPair(strVal(d["c_models_u"]), strVal(d["c_models_r"]));
+  if (!parseNumber(strVal(d["c_other_u"]), other) || other < 0 || other > 100.5f)
+    other = usedFromPair(strVal(d["c_other_u"]), strVal(d["c_other_r"]));
+  setWindow(out.primary, "CUR", models, strVal(d["c_reset"]), nowOv);
+  setWindow(out.secondary, "OTH", other, strVal(d["c_reset"]), nowOv);
   out.tertiary.label = "ON DEMAND";
   float odUsed = -1, odLim = -1, odRem = -1;
   bool hasU = parseNumber(strVal(d["c_od_u"]), odUsed);
@@ -410,8 +427,8 @@ static void fillCursor(JsonObjectConst d, UsageSnapshot &out) {
 
 static void fillCodex(JsonObjectConst d, UsageSnapshot &out) {
   out.provider = "Codex";
-  out.plan = strVal(d["x_plan"]);
-  if (!out.plan.length() || out.plan == "unknown") out.plan = "Plus";
+  out.plan = capitalizeFirst(strVal(d["x_plan"]));
+  if (!out.plan.length() || out.plan == "Unknown") out.plan = "Plus";
   const time_t nowOv = nowFromDoc(d);
   float five = -1, week = -1, credits = -1;
   parseNumber(strVal(d["x_5h"]), five);
@@ -419,8 +436,8 @@ static void fillCodex(JsonObjectConst d, UsageSnapshot &out) {
   parseNumber(strVal(d["x_credits"]), credits);
   if (five > 100.5f) five = -1;
   if (week > 100.5f) week = -1;
-  setWindow(out.primary, "5-HOUR LIMIT", five, strVal(d["x_5h_r"]), nowOv);
-  setWindow(out.secondary, "WEEKLY LIMIT", week, strVal(d["x_week_r"]), nowOv);
+  setWindow(out.primary, "5H", five, strVal(d["x_5h_r"]), nowOv);
+  setWindow(out.secondary, "WEEK", week, strVal(d["x_week_r"]), nowOv);
   applyElapsed(out.primary, "", strVal(d["x_5h_r"]), 5UL * 3600UL, -1, nowOv);
   applyElapsed(out.secondary, "", strVal(d["x_week_r"]), 7UL * 86400UL, -1, nowOv);
   if (credits >= 0) out.credits = credits;
@@ -436,7 +453,7 @@ static void fillCodex(JsonObjectConst d, UsageSnapshot &out) {
 
 static void fillClaude(JsonObjectConst d, UsageSnapshot &out) {
   out.provider = "Claude";
-  out.plan = "PRO";
+  out.plan = "Pro";
   const time_t nowOv = nowFromDoc(d);
   float sess = -1, week = -1, weekAll = -1, credits = -1;
   parseNumber(strVal(d["l_sess"]), sess);
@@ -446,9 +463,10 @@ static void fillClaude(JsonObjectConst d, UsageSnapshot &out) {
   if (sess > 100.5f) sess = -1;
   if (week > 100.5f) week = -1;
   if (weekAll > 100.5f) weekAll = -1;
+  // Spec: week_usage preferred; fall back to weekly_all_models_limit_usage.
   float weekly = week >= 0 ? week : weekAll;
-  setWindow(out.primary, "5-HOUR LIMIT", sess, strVal(d["l_sess_r"]), nowOv);
-  setWindow(out.secondary, "WEEKLY LIMIT", weekly, strVal(d["l_week_r"]), nowOv);
+  setWindow(out.primary, "5H", sess, strVal(d["l_sess_r"]), nowOv);
+  setWindow(out.secondary, "WEEK", weekly, strVal(d["l_week_r"]), nowOv);
   applyElapsed(out.primary, "", strVal(d["l_sess_r"]), 5UL * 3600UL, -1, nowOv);
   applyElapsed(out.secondary, "", strVal(d["l_week_r"]), 7UL * 86400UL, -1, nowOv);
   if (credits >= 0) out.credits = credits;
@@ -498,6 +516,8 @@ static void putMapped(JsonObject dst, const char *key, JsonVariantConst v) {
 
 static void mapCursorMqtt(JsonObjectConst src, JsonObject dst) {
   putMapped(dst, "c_plan", src["tarif"]);
+  if (dst["c_plan"].isNull()) putMapped(dst, "c_plan", src["plan"]);
+  if (dst["c_plan"].isNull()) putMapped(dst, "c_plan", src["plan_type"]);
   putMapped(dst, "c_start", src["abrechnungsbeginn"]);
   putMapped(dst, "c_reset", src["abrechnungsende"]);
   putMapped(dst, "c_models_u", src["cursor_models_verbraucht"]);
@@ -511,12 +531,16 @@ static void mapCursorMqtt(JsonObjectConst src, JsonObject dst) {
 
 static void mapCodexMqtt(JsonObjectConst src, JsonObject dst) {
   putMapped(dst, "x_plan", src["plan_type"]);
+  if (dst["x_plan"].isNull()) putMapped(dst, "x_plan", src["plan"]);
+  if (dst["x_plan"].isNull()) putMapped(dst, "x_plan", src["tarif"]);
   putMapped(dst, "x_5h", src["5_hour_usage"]);
   putMapped(dst, "x_5h_r", src["5_hour_usage_reset_time"]);
   putMapped(dst, "x_week", src["weekly_usage"]);
   putMapped(dst, "x_week_r", src["weekly_usage_reset_time"]);
   putMapped(dst, "x_pace", src["week_usage_pace"]);
-  putMapped(dst, "x_credits", src["credit_balance"]);
+  // Yellow ring uses limit_reset_credits; keep credit_balance as fallback.
+  putMapped(dst, "x_credits", src["limit_reset_credits"]);
+  if (dst["x_credits"].isNull()) putMapped(dst, "x_credits", src["credit_balance"]);
   putMapped(dst, "x_err", src["api_error"]);
 }
 

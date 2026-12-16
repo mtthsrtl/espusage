@@ -1021,6 +1021,16 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
    d["mqtt_enabled"]=cfg&&cfg->mqtt.enabled;
    d["mqtt_connected"]=haMqttConnected();
    {
+     JsonObject m=d["mqtt"].to<JsonObject>();
+     m["configured"]=cfg&&cfg->mqtt.enabled&&cfg->mqtt.host.length()>0;
+     m["connected"]=haMqttConnected();
+     m["host"]=cfg?cfg->mqtt.host:"";
+     m["port"]=cfg?(int)cfg->mqtt.port:0;
+     m["msg_count"]=(int)haMqttMsgCount();
+     m["connect_attempts"]=(int)haMqttConnectAttempts();
+     m["last_topic"]=haMqttLastTopic();
+   }
+   {
      esp_reset_reason_t rr=esp_reset_reason();
      const char *name="unknown";
      switch(rr){

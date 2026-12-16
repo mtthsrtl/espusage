@@ -101,16 +101,21 @@ static PubSubClient mqtt(wifiClient);
 static bool discoveryDone = false;
 static uint32_t lastDiscoveryMs = 0;
 static uint32_t lastConnectAttemptMs = 0;
-static uint32_t connectBackoffMs = 2000;
 static AiUsageMqttHandler aiUsageHandler = nullptr;
 static bool subscribedAiUsage = false;
 static uint32_t connectedAtMs = 0;
-// PubSubClient drops further publishes if the callback does NVS/LVGL work.
-// Stash raw payloads here; apply after mqtt.loop() returns.
-static constexpr size_t kAiPayloadMax = 1536;
+static uint32_t connectAttempts = 0;
+static uint32_t msgCount = 0;
+static char lastTopic[96] = {};
+// esp_status pattern: callback only stashes; main loop Takes/applies after mqtt.loop().
+// Socket buffer 8192; parse/stash capped at 2048 (stack-safe).
+static constexpr size_t kAiPayloadMax = 2048;
 static char aiPendingPayload[3][kAiPayloadMax];
 static uint16_t aiPendingLen[3] = {0, 0, 0};
 static volatile uint8_t aiPendingMask = 0;
+static constexpr uint32_t kReconnectMs = 3000;
+static constexpr uint32_t kReconnectFailMs = 12000;  // back off when TCP to broker fails (rc=-2)
+static uint32_t reconnectWaitMs = kReconnectMs;
 
 static int aiIndexForKey(char key) {
   if (key == 'c') return 0;
@@ -151,21 +156,26 @@ static char providerKeyFromName(const char *name) {
 }
 
 static void handleAiUsageMessage(char *topic, byte *payload, unsigned int length) {
-  if (!topic || !payload || !length) return;
-  // Expected: ai-usage/<provider>/json — keep this callback tiny.
-  String t(topic);
-  if (!t.startsWith("ai-usage/") || !t.endsWith("/json")) return;
-  int first = t.indexOf('/');
-  int second = t.indexOf('/', first + 1);
-  if (first < 0 || second < 0) return;
-  String provider = t.substring(first + 1, second);
-  char key = providerKeyFromName(provider.c_str());
+  if (!topic || !payload) return;
+  strncpy(lastTopic, topic, sizeof(lastTopic) - 1);
+  lastTopic[sizeof(lastTopic) - 1] = 0;
+  msgCount++;
+  // Expected: ai-usage/<provider>/json — keep callback tiny (no JSON/NVS/LVGL).
+  if (strncmp(topic, "ai-usage/", 9) != 0) return;
+  const char *rest = topic + 9;
+  const char *slash = strchr(rest, '/');
+  if (!slash || strcmp(slash, "/json") != 0) return;
+  char provider[24];
+  size_t plen = (size_t)(slash - rest);
+  if (plen == 0 || plen >= sizeof(provider)) return;
+  memcpy(provider, rest, plen);
+  provider[plen] = 0;
+  char key = providerKeyFromName(provider);
   int idx = aiIndexForKey(key);
   if (idx < 0) return;
-  if (length >= kAiPayloadMax) {
-    Serial.printf("[mqtt][ai] drop %s: payload %u too large\n", topic, length);
-    return;
-  }
+  // Truncate oversized payloads (esp_status style) — don't drop retain bursts.
+  if (length >= kAiPayloadMax) length = kAiPayloadMax - 1;
+  if (!length) return;
   memcpy(aiPendingPayload[idx], payload, length);
   aiPendingPayload[idx][length] = 0;
   aiPendingLen[idx] = (uint16_t)length;
@@ -200,14 +210,56 @@ static void drainAiUsagePending() {
 }
 
 static void subscribeAiUsage() {
-  if (subscribedAiUsage) return;
-  // QoS 1 matches HA publisher; retain delivers last snapshot immediately.
-  if (mqtt.subscribe("ai-usage/+/json", 1)) {
+  // QoS 0 + Broker-Retain (esp_status): Boot bekommt Retain sofort, ohne QoS1-Overhead.
+  if (mqtt.subscribe("ai-usage/+/json", 0)) {
     subscribedAiUsage = true;
-    Serial.println("[mqtt][ai] subscribed ai-usage/+/json");
+    Serial.println("[mqtt] subscribe ai-usage/+/json qos0");
   } else {
-    Serial.println("[mqtt][ai] subscribe failed");
+    subscribedAiUsage = false;
+    Serial.println("[mqtt] subscribe ai-usage failed");
   }
+}
+
+static bool mqttReconnect() {
+  if (!cfg || !cfg->mqtt.enabled || !cfg->mqtt.host.length()) return false;
+  if (WiFi.status() != WL_CONNECTED) return false;
+  connectAttempts++;
+  // Clear half-open TCP (UniFi blips) without long blocking delay.
+  if (mqtt.connected()) mqtt.disconnect();
+  wifiClient.stop();
+  const uint16_t port = cfg->mqtt.port ? cfg->mqtt.port : 1883;
+  mqtt.setServer(cfg->mqtt.host.c_str(), port);
+  // Unique client-id: hostname + efuse MAC (prevents session kick).
+  String clientId = nodeId() + "-" + String((uint32_t)ESP.getEfuseMac(), HEX);
+  Serial.printf("[mqtt] connect %s:%u as %s\n", cfg->mqtt.host.c_str(), port, clientId.c_str());
+  wifiClient.setTimeout(4);
+
+  bool ok;
+  // Availability LWT kept for HA discovery sensors; connect itself mirrors esp_status auth.
+  String willTopic = availabilityTopic();
+  if (cfg->mqtt.user.length()) {
+    ok = mqtt.connect(clientId.c_str(), cfg->mqtt.user.c_str(), cfg->mqtt.password.c_str(),
+                      willTopic.c_str(), 0, true, "offline");
+  } else {
+    ok = mqtt.connect(clientId.c_str(), willTopic.c_str(), 0, true, "offline");
+  }
+  lastConnectAttemptMs = millis();
+  if (!ok) {
+    Serial.printf("[mqtt] failed rc=%d\n", mqtt.state());
+    wifiClient.stop();
+    discoveryDone = false;
+    subscribedAiUsage = false;
+    reconnectWaitMs = kReconnectFailMs;
+    return false;
+  }
+  Serial.println("[mqtt] connected");
+  reconnectWaitMs = kReconnectMs;
+  connectedAtMs = millis();
+  subscribedAiUsage = false;
+  discoveryDone = false;
+  mqtt.publish(willTopic.c_str(), "online", true);
+  subscribeAiUsage();
+  return true;
 }
 
 static bool ensureConnected() {
@@ -218,40 +270,9 @@ static bool ensureConnected() {
     return true;
   }
   uint32_t now = millis();
-  if (lastConnectAttemptMs && (int32_t)(now - lastConnectAttemptMs) < (int32_t)connectBackoffMs) return false;
-  lastConnectAttemptMs = now;
-  // Half-open sockets after broker/WiFi blips block PubSubClient forever — reset first.
-  mqtt.disconnect();
-  wifiClient.stop();
-  delay(20);
-  mqtt.setServer(cfg->mqtt.host.c_str(), cfg->mqtt.port ? cfg->mqtt.port : 1883);
-  String clientId = "espusage-" + nodeId() + "-" + String((uint32_t)ESP.getEfuseMac(), HEX);
-  String willTopic = availabilityTopic();
-  bool ok;
-  if (cfg->mqtt.user.length())
-    ok = mqtt.connect(clientId.c_str(), cfg->mqtt.user.c_str(), cfg->mqtt.password.c_str(),
-                      willTopic.c_str(), 0, true, "offline");
-  else
-    ok = mqtt.connect(clientId.c_str(), willTopic.c_str(), 0, true, "offline");
-  if (!ok) {
-    const int st = mqtt.state();
-    wifiClient.stop();
-    connectBackoffMs = min(connectBackoffMs * 2, (uint32_t)15000);
-    // -2 = MQTT_CONNECT_FAILED (TCP to broker failed — often dead WiFi/UniFi).
-    Serial.printf("[mqtt][ha] Connect failed to %s:%u state=%d, backoff=%lu ms\n",
-                  cfg->mqtt.host.c_str(), cfg->mqtt.port, st, (unsigned long)connectBackoffMs);
-    discoveryDone = false;
-    subscribedAiUsage = false;
-    return false;
-  }
-  connectBackoffMs = 2000;
-  subscribedAiUsage = false;
-  connectedAtMs = millis();
-  mqtt.publish(willTopic.c_str(), "online", true);
-  discoveryDone = false;
-  subscribeAiUsage();
-  Serial.printf("[mqtt][ha] Connected to %s:%u as %s\n", cfg->mqtt.host.c_str(), cfg->mqtt.port, clientId.c_str());
-  return true;
+  // After TCP failures wait longer — back-to-back 3s blocks starved WiFi/UI.
+  if (lastConnectAttemptMs && (int32_t)(now - lastConnectAttemptMs) < (int32_t)reconnectWaitMs) return false;
+  return mqttReconnect();
 }
 
 static bool publishDiscovery(const HaSensorMeta &meta) {
@@ -314,15 +335,22 @@ static String valueToPayload(JsonVariantConst value) {
 
 void haMqttBegin(AppConfig &config) {
   cfg = &config;
-  mqtt.setBufferSize(4096);
-  // Broker ping interval; needs mqtt.loop() regularly (we call it every main loop).
-  mqtt.setKeepAlive(15);
-  mqtt.setSocketTimeout(3);
+  // Match esp_status: large socket buffer, 30s keepalive, immediate first connect when WiFi up.
+  mqtt.setBufferSize(8192);
+  mqtt.setKeepAlive(30);
+  mqtt.setSocketTimeout(4);
   mqtt.setCallback(handleAiUsageMessage);
   discoveryDone = false;
   subscribedAiUsage = false;
   lastConnectAttemptMs = 0;
-  connectBackoffMs = 2000;
+  reconnectWaitMs = kReconnectMs;
+  connectAttempts = 0;
+  msgCount = 0;
+  // Defer first connect to haMqttLoop — avoids blocking setup/display bring-up.
+  if (cfg->mqtt.enabled && cfg->mqtt.host.length() && WiFi.status() == WL_CONNECTED) {
+    mqtt.setServer(cfg->mqtt.host.c_str(), cfg->mqtt.port ? cfg->mqtt.port : 1883);
+    Serial.println("[mqtt] armed — first connect from loop");
+  }
 }
 
 void haMqttConfigure(AppConfig &config) {
@@ -332,7 +360,6 @@ void haMqttConfigure(AppConfig &config) {
   discoveryDone = false;
   subscribedAiUsage = false;
   lastConnectAttemptMs = 0;
-  connectBackoffMs = 500;
 }
 
 void haMqttOnLinkDown() {
@@ -341,29 +368,31 @@ void haMqttOnLinkDown() {
   subscribedAiUsage = false;
   discoveryDone = false;
   connectedAtMs = 0;
-  // Don't hammer the broker while STA is down.
+  // No connect spam while STA is down (loop already WiFi-gated).
   lastConnectAttemptMs = millis();
-  connectBackoffMs = 5000;
-  Serial.println("[mqtt][ha] Link down — socket cleared");
+  Serial.println("[mqtt] link down — socket cleared");
 }
 
 void haMqttOnLinkUp() {
-  lastConnectAttemptMs = 0;
-  connectBackoffMs = 500;
+  lastConnectAttemptMs = 0;  // allow immediate reconnect
   subscribedAiUsage = false;
   discoveryDone = false;
-  Serial.println("[mqtt][ha] Link up — reconnect armed");
+  Serial.println("[mqtt] link up — reconnect armed");
 }
 
 void haMqttLoop() {
   if (!cfg || !cfg->mqtt.enabled || !cfg->mqtt.host.length()) return;
+  // WiFi gate: never connect/spam without STA (esp_status §5).
   if (WiFi.status() != WL_CONNECTED) return;
-  if (!ensureConnected()) return;
-  mqtt.loop();
+  if (!mqtt.connected()) {
+    ensureConnected();
+    return;
+  }
+  // Drain retain bursts / multi-topic publishes in one tick.
+  for (int i = 0; i < 32 && mqtt.connected(); ++i) mqtt.loop();
   drainAiUsagePending();
-  // Let retain AI-usage messages settle before flooding discovery publishes.
+  // Let retain AI-usage settle before heavy discovery flood.
   if (!discoveryDone && connectedAtMs && (millis() - connectedAtMs) < 4000UL) return;
-  // Discovery republish is heavy; only once after connect (manual/config can re-trigger).
   if (!discoveryDone) publishDiscoveryAll();
 }
 
@@ -397,3 +426,6 @@ void haMqttResubscribeAiUsage() {
 }
 
 bool haMqttConnected() { return mqtt.connected(); }
+uint32_t haMqttMsgCount() { return msgCount; }
+uint32_t haMqttConnectAttempts() { return connectAttempts; }
+const char *haMqttLastTopic() { return lastTopic; }

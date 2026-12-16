@@ -1,5 +1,6 @@
 #pragma once
 #include <Arduino.h>
+#include <time.h>
 #include "AppConfig.h"
 
 struct UsageWindow {
@@ -7,6 +8,7 @@ struct UsageWindow {
   float usedPercent = -1;
   float elapsedPercent = -1;
   uint32_t windowSeconds = 0;
+  time_t resetEpoch = 0;  // UTC end of window; 0 = unknown
   bool monetary = false;
   float usedAmount = -1;
   float limitAmount = -1;

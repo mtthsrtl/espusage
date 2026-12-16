@@ -11,6 +11,7 @@ static void putWindow(JsonObject o, const UsageWindow &w) {
   o["used"] = w.usedPercent;
   o["elapsed"] = w.elapsedPercent;
   o["win_s"] = w.windowSeconds;
+  o["reset_ep"] = (long)w.resetEpoch;
   o["mon"] = w.monetary;
   o["amt"] = w.usedAmount;
   o["lim"] = w.limitAmount;
@@ -73,6 +74,7 @@ static void readWindow(JsonObjectConst o, UsageWindow &w) {
   w.usedPercent = o["used"] | -1.0f;
   w.elapsedPercent = o["elapsed"] | -1.0f;
   w.windowSeconds = o["win_s"] | 0;
+  w.resetEpoch = (time_t)(long)(o["reset_ep"] | 0);
   w.monetary = o["mon"] | false;
   w.usedAmount = o["amt"] | -1.0f;
   w.limitAmount = o["lim"] | -1.0f;

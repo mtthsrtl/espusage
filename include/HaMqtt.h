@@ -16,3 +16,6 @@ void haMqttPublish(const UsageSnapshot &cursor, const UsageSnapshot &codex, cons
 void haMqttOnAiUsage(AiUsageMqttHandler handler);
 void haMqttResubscribeAiUsage();
 bool haMqttConnected();
+uint32_t haMqttMsgCount();
+uint32_t haMqttConnectAttempts();
+const char *haMqttLastTopic();
