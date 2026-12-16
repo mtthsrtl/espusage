@@ -117,6 +117,35 @@ static volatile uint8_t aiPendingMask = 0;
 static constexpr uint32_t kReconnectMs = 3000;
 static constexpr uint32_t kReconnectFailMs = 12000;  // back off when TCP to broker fails (rc=-2)
 static uint32_t reconnectWaitMs = kReconnectMs;
+static int lastMqttState = 0;
+static bool lastTcpOk = false;
+static int lastWifiStatus = 0;
+static int lastRssi = 0;
+static uint32_t lastFailMs = 0;
+static char lastClientId[40] = {};
+static char lastError[64] = "boot";
+static char mqttPhase[24] = "init";
+
+static const char *mqttStateName(int state) {
+  switch (state) {
+    case -4: return "CONNECTION_TIMEOUT";
+    case -3: return "CONNECTION_LOST";
+    case -2: return "CONNECT_FAILED";
+    case -1: return "DISCONNECTED";
+    case 0: return "CONNECTED";
+    case 1: return "BAD_PROTOCOL";
+    case 2: return "BAD_CLIENT_ID";
+    case 3: return "UNAVAILABLE";
+    case 4: return "BAD_CREDENTIALS";
+    case 5: return "UNAUTHORIZED";
+    default: return "UNKNOWN";
+  }
+}
+
+static void setMqttError(const char *msg) {
+  strncpy(lastError, msg ? msg : "", sizeof(lastError) - 1);
+  lastError[sizeof(lastError) - 1] = 0;
+}
 
 static int aiIndexForKey(char key) {
   if (key == 'c') return 0;
@@ -223,8 +252,15 @@ static void subscribeAiUsage() {
 
 static bool mqttReconnect() {
   if (!cfg || !cfg->mqtt.enabled || !cfg->mqtt.host.length()) return false;
-  if (WiFi.status() != WL_CONNECTED) return false;
+  if (WiFi.status() != WL_CONNECTED) {
+    setMqttError("wifi_not_connected");
+    strncpy(mqttPhase, "wait_wifi", sizeof(mqttPhase) - 1);
+    return false;
+  }
   connectAttempts++;
+  strncpy(mqttPhase, "connect", sizeof(mqttPhase) - 1);
+  lastWifiStatus = (int)WiFi.status();
+  lastRssi = WiFi.RSSI();
   // Clear half-open TCP (UniFi blips) without long blocking delay.
   if (mqtt.connected()) mqtt.disconnect();
   wifiClient.stop();
@@ -232,6 +268,31 @@ static bool mqttReconnect() {
   mqtt.setServer(cfg->mqtt.host.c_str(), port);
   // Unique client-id: hostname + efuse MAC (prevents session kick).
   String clientId = nodeId() + "-" + String((uint32_t)ESP.getEfuseMac(), HEX);
+  strncpy(lastClientId, clientId.c_str(), sizeof(lastClientId) - 1);
+  lastClientId[sizeof(lastClientId) - 1] = 0;
+
+  // TCP probe for diagnostics (separate short-lived client).
+  {
+    WiFiClient probe;
+    probe.setTimeout(3);
+    lastTcpOk = probe.connect(cfg->mqtt.host.c_str(), port);
+    Serial.printf("[mqtt][dbg] tcp %s:%u %s rssi=%d wifi=%d auth=%s\n",
+                  cfg->mqtt.host.c_str(), port, lastTcpOk ? "OK" : "FAIL",
+                  lastRssi, lastWifiStatus, cfg->mqtt.user.length() ? "yes" : "no");
+    probe.stop();
+    if (!lastTcpOk) {
+      lastMqttState = -2;
+      lastFailMs = millis();
+      lastConnectAttemptMs = lastFailMs;
+      setMqttError("tcp_unreachable");
+      strncpy(mqttPhase, "tcp_fail", sizeof(mqttPhase) - 1);
+      subscribedAiUsage = false;
+      reconnectWaitMs = kReconnectFailMs;
+      Serial.println("[mqtt][dbg] skip MQTT handshake — broker TCP failed");
+      return false;
+    }
+  }
+
   Serial.printf("[mqtt] connect %s:%u as %s\n", cfg->mqtt.host.c_str(), port, clientId.c_str());
   wifiClient.setTimeout(4);
 
@@ -245,15 +306,26 @@ static bool mqttReconnect() {
     ok = mqtt.connect(clientId.c_str(), willTopic.c_str(), 0, true, "offline");
   }
   lastConnectAttemptMs = millis();
+  lastMqttState = mqtt.state();
   if (!ok) {
-    Serial.printf("[mqtt] failed rc=%d\n", mqtt.state());
+    lastFailMs = millis();
+    char err[64];
+    snprintf(err, sizeof(err), "mqtt_%s(rc=%d)", mqttStateName(lastMqttState), lastMqttState);
+    setMqttError(err);
+    strncpy(mqttPhase, "handshake_fail", sizeof(mqttPhase) - 1);
+    Serial.printf("[mqtt] failed rc=%d (%s) tcp=ok rssi=%d\n", lastMqttState,
+                  mqttStateName(lastMqttState), lastRssi);
     wifiClient.stop();
     subscribedAiUsage = false;
     // Keep discoveryPublishedThisBoot — do not re-flood HA discovery after each flap.
     reconnectWaitMs = kReconnectFailMs;
     return false;
   }
-  Serial.println("[mqtt] connected");
+  Serial.printf("[mqtt] connected (rssi=%d auth=%s)\n", lastRssi,
+                cfg->mqtt.user.length() ? "yes" : "no");
+  setMqttError("ok");
+  strncpy(mqttPhase, "online", sizeof(mqttPhase) - 1);
+  lastMqttState = 0;
   reconnectWaitMs = kReconnectMs;
   connectedAtMs = millis();
   subscribedAiUsage = false;
@@ -274,7 +346,10 @@ static bool ensureConnected() {
   }
   uint32_t now = millis();
   // After TCP failures wait longer — back-to-back 3s blocks starved WiFi/UI.
-  if (lastConnectAttemptMs && (int32_t)(now - lastConnectAttemptMs) < (int32_t)reconnectWaitMs) return false;
+  if (lastConnectAttemptMs && (int32_t)(now - lastConnectAttemptMs) < (int32_t)reconnectWaitMs) {
+    strncpy(mqttPhase, "backoff", sizeof(mqttPhase) - 1);
+    return false;
+  }
   return mqttReconnect();
 }
 
@@ -363,6 +438,11 @@ void haMqttBegin(AppConfig &config) {
   reconnectWaitMs = kReconnectMs;
   connectAttempts = 0;
   msgCount = 0;
+  lastMqttState = -1;
+  lastTcpOk = false;
+  lastFailMs = 0;
+  setMqttError("armed");
+  strncpy(mqttPhase, "armed", sizeof(mqttPhase) - 1);
   // Defer first connect to haMqttLoop — avoids blocking setup/display bring-up.
   if (cfg->mqtt.enabled && cfg->mqtt.host.length() && WiFi.status() == WL_CONNECTED) {
     mqtt.setServer(cfg->mqtt.host.c_str(), cfg->mqtt.port ? cfg->mqtt.port : 1883);
@@ -384,6 +464,9 @@ void haMqttOnLinkDown() {
   wifiClient.stop();
   subscribedAiUsage = false;
   connectedAtMs = 0;
+  lastMqttState = -1;
+  setMqttError("wifi_link_down");
+  strncpy(mqttPhase, "wifi_down", sizeof(mqttPhase) - 1);
   // Keep discoveryPublishedThisBoot across WiFi blips.
   lastConnectAttemptMs = millis();
   Serial.println("[mqtt] link down — socket cleared");
@@ -392,17 +475,33 @@ void haMqttOnLinkDown() {
 void haMqttOnLinkUp() {
   lastConnectAttemptMs = 0;  // allow immediate reconnect
   subscribedAiUsage = false;
+  setMqttError("wifi_link_up");
+  strncpy(mqttPhase, "wifi_up", sizeof(mqttPhase) - 1);
   Serial.println("[mqtt] link up — reconnect armed");
 }
 
 void haMqttLoop() {
   if (!cfg || !cfg->mqtt.enabled || !cfg->mqtt.host.length()) return;
   // WiFi gate: never connect/spam without STA (esp_status §5).
-  if (WiFi.status() != WL_CONNECTED) return;
+  if (WiFi.status() != WL_CONNECTED) {
+    strncpy(mqttPhase, "wait_wifi", sizeof(mqttPhase) - 1);
+    return;
+  }
   if (!mqtt.connected()) {
+    if (connectedAtMs) {
+      lastMqttState = mqtt.state();
+      lastFailMs = millis();
+      char err[64];
+      snprintf(err, sizeof(err), "lost_%s(rc=%d)", mqttStateName(lastMqttState), lastMqttState);
+      setMqttError(err);
+      strncpy(mqttPhase, "lost", sizeof(mqttPhase) - 1);
+      Serial.printf("[mqtt][dbg] connection lost rc=%d (%s)\n", lastMqttState, mqttStateName(lastMqttState));
+      connectedAtMs = 0;
+    }
     ensureConnected();
     return;
   }
+  strncpy(mqttPhase, discoveryDone ? "online" : "discovery", sizeof(mqttPhase) - 1);
   // Drain retain bursts / multi-topic publishes in one tick.
   for (int i = 0; i < 32 && mqtt.connected(); ++i) mqtt.loop();
   drainAiUsagePending();
@@ -444,3 +543,31 @@ bool haMqttConnected() { return mqtt.connected(); }
 uint32_t haMqttMsgCount() { return msgCount; }
 uint32_t haMqttConnectAttempts() { return connectAttempts; }
 const char *haMqttLastTopic() { return lastTopic; }
+
+void haMqttGetDebug(HaMqttDebug &out) {
+  memset(&out, 0, sizeof(out));
+  out.enabled = cfg && cfg->mqtt.enabled;
+  out.configured = out.enabled && cfg->mqtt.host.length() > 0;
+  out.connected = mqtt.connected();
+  out.subscribed = subscribedAiUsage;
+  out.discovery_done = discoveryDone;
+  out.discovery_boot = discoveryPublishedThisBoot;
+  out.auth_configured = cfg && cfg->mqtt.user.length() > 0;
+  out.last_tcp_ok = lastTcpOk;
+  out.last_state = out.connected ? 0 : lastMqttState;
+  out.wifi_status = lastWifiStatus ? lastWifiStatus : (int)WiFi.status();
+  out.rssi = lastRssi ? lastRssi : (WiFi.status() == WL_CONNECTED ? WiFi.RSSI() : 0);
+  out.port = cfg && cfg->mqtt.port ? cfg->mqtt.port : 1883;
+  out.connect_attempts = connectAttempts;
+  out.msg_count = msgCount;
+  out.reconnect_wait_ms = reconnectWaitMs;
+  const uint32_t now = millis();
+  out.last_attempt_age_ms = lastConnectAttemptMs ? (now - lastConnectAttemptMs) : 0;
+  out.connected_for_ms = (out.connected && connectedAtMs) ? (now - connectedAtMs) : 0;
+  out.last_fail_age_ms = lastFailMs ? (now - lastFailMs) : 0;
+  if (cfg) strncpy(out.host, cfg->mqtt.host.c_str(), sizeof(out.host) - 1);
+  strncpy(out.client_id, lastClientId, sizeof(out.client_id) - 1);
+  strncpy(out.last_topic, lastTopic, sizeof(out.last_topic) - 1);
+  strncpy(out.last_error, lastError, sizeof(out.last_error) - 1);
+  strncpy(out.phase, mqttPhase, sizeof(out.phase) - 1);
+}

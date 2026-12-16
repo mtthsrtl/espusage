@@ -1021,14 +1021,31 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
    d["mqtt_enabled"]=cfg&&cfg->mqtt.enabled;
    d["mqtt_connected"]=haMqttConnected();
    {
+     HaMqttDebug md{};
+     haMqttGetDebug(md);
      JsonObject m=d["mqtt"].to<JsonObject>();
-     m["configured"]=cfg&&cfg->mqtt.enabled&&cfg->mqtt.host.length()>0;
-     m["connected"]=haMqttConnected();
-     m["host"]=cfg?cfg->mqtt.host:"";
-     m["port"]=cfg?(int)cfg->mqtt.port:0;
-     m["msg_count"]=(int)haMqttMsgCount();
-     m["connect_attempts"]=(int)haMqttConnectAttempts();
-     m["last_topic"]=haMqttLastTopic();
+     m["configured"]=md.configured;
+     m["connected"]=md.connected;
+     m["host"]=md.host;
+     m["port"]=(int)md.port;
+     m["msg_count"]=(int)md.msg_count;
+     m["connect_attempts"]=(int)md.connect_attempts;
+     m["last_topic"]=md.last_topic;
+     m["phase"]=md.phase;
+     m["last_error"]=md.last_error;
+     m["last_state"]=md.last_state;
+     m["last_tcp_ok"]=md.last_tcp_ok;
+     m["subscribed"]=md.subscribed;
+     m["discovery_done"]=md.discovery_done;
+     m["discovery_boot"]=md.discovery_boot;
+     m["auth_configured"]=md.auth_configured;
+     m["client_id"]=md.client_id;
+     m["wifi_status"]=md.wifi_status;
+     m["rssi"]=md.rssi;
+     m["reconnect_wait_ms"]=(int)md.reconnect_wait_ms;
+     m["last_attempt_age_ms"]=(int)md.last_attempt_age_ms;
+     m["connected_for_ms"]=(int)md.connected_for_ms;
+     m["last_fail_age_ms"]=(int)md.last_fail_age_ms;
    }
    {
      esp_reset_reason_t rr=esp_reset_reason();
@@ -1318,6 +1335,38 @@ void webBegin(AppConfig &c, bool setupMode, UsageRefreshHandler refreshHandler, 
  server.on("/api/display/toggle",HTTP_GET,handleDisplayPowerToggle);
  server.on("/api/display/toggle",HTTP_POST,handleDisplayPowerToggle);
  server.on("/api/health",HTTP_GET,[]{server.send(200,"application/json","{\"ok\":true}");});
+ server.on("/api/mqtt/debug",HTTP_GET,[]{
+   HaMqttDebug md{};
+   haMqttGetDebug(md);
+   JsonDocument d;
+   d["ok"]=true;
+   d["enabled"]=md.enabled;
+   d["configured"]=md.configured;
+   d["connected"]=md.connected;
+   d["phase"]=md.phase;
+   d["last_error"]=md.last_error;
+   d["last_state"]=md.last_state;
+   d["last_tcp_ok"]=md.last_tcp_ok;
+   d["subscribed"]=md.subscribed;
+   d["discovery_done"]=md.discovery_done;
+   d["discovery_boot"]=md.discovery_boot;
+   d["auth_configured"]=md.auth_configured;
+   d["host"]=md.host;
+   d["port"]=(int)md.port;
+   d["client_id"]=md.client_id;
+   d["last_topic"]=md.last_topic;
+   d["msg_count"]=(int)md.msg_count;
+   d["connect_attempts"]=(int)md.connect_attempts;
+   d["wifi_status"]=md.wifi_status;
+   d["rssi"]=md.rssi;
+   d["reconnect_wait_ms"]=(int)md.reconnect_wait_ms;
+   d["last_attempt_age_ms"]=(int)md.last_attempt_age_ms;
+   d["connected_for_ms"]=(int)md.connected_for_ms;
+   d["last_fail_age_ms"]=(int)md.last_fail_age_ms;
+   String s; serializeJson(d,s);
+   server.sendHeader("Cache-Control","no-store");
+   server.send(200,"application/json",s);
+ });
  server.on("/api/wifi/scan",HTTP_GET,[]{
    Serial.println("[wifi][scan] Scanning for access points");
    int count=WiFi.scanNetworks(false,true);JsonDocument d;JsonArray a=d.to<JsonArray>();
